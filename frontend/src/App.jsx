@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
+import { PolicyPack, SignIn, Users } from "./Account.jsx";
 import { api } from "./api.js";
+import { Pill, when, words } from "./ui.jsx";
 import Viewer from "./Viewer.jsx";
+import { Note, OpenItems, Review, Scenario } from "./Work.jsx";
 
-const USERS = ["analyst.a", "analyst.b", "checker.c"];
-const TABS = ["Facts", "Documents", "Financials", "Policy checks", "Audit trail"];
+const TABS = ["Facts", "Documents", "Financials", "Policy checks", "Open items", "IC Note", "Scenario", "Review", "Audit trail"];
 const PROPOSAL = "PROP.APPLICATION_AMOUNT";
-const words = (s) => s.toLowerCase().replaceAll("_", " ");
-
-const Pill = ({ s }) => <span className={`pill ${s}`}>{words(s)}</span>;
 
 export default function App() {
-  const [user, setUser] = useState(USERS[0]);
+  const [me, setMe] = useState(null); // { needs_setup, user }
+  const [screen, setScreen] = useState("Appraisals");
   const [meta, setMeta] = useState(null);
   const [list, setList] = useState([]);
   const [data, setData] = useState(null);
@@ -19,106 +19,146 @@ export default function App() {
   const [at, setAt] = useState(null); // the page on screen: { document_id, page }
   const [picking, setPicking] = useState(false);
   const [pick, setPick] = useState(null);
+  const [found, setFound] = useState(null); // what the last AI search did
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const user = me?.user;
 
   const run = async (work) => {
     setBusy(true);
     setError("");
-    try { await work(); return true; } catch (e) { setError(e.message); return false; } finally { setBusy(false); }
+    try { await work(); return true; } catch (e) {
+      if (e.status === 401) setMe({ needs_setup: false, user: null });
+      setError(e.message);
+      return false;
+    } finally { setBusy(false); }
   };
-  const home = () => run(async () => { setData(null); choose(null); setList(await api("/appraisals")); });
-  const open = (path, body) => run(async () => { setData(await api(path, user, body)); setTab(TABS[0]); choose(null); });
+  const start = async (u) => {
+    setMe({ needs_setup: false, user: u });
+    setData(null);
+    setScreen("Appraisals");
+    setMeta(await api("/meta"));
+    setList(await api("/appraisals"));
+  };
+  const go = (name) => run(async () => { setData(null); choose(null); setScreen(name); if (name === "Appraisals") setList(await api("/appraisals")); });
+  const open = (path, body) => run(async () => { setData(await api(path, body)); setTab(TABS[0]); choose(null); setFound(null); });
   const base = `/appraisals/${data?.id}`;
-  const post = (path, body) => run(async () => { setData(await api(base + path, user, body)); setPick(null); setPicking(false); });
+  const post = (path, body) => run(async () => { setData(await api(base + path, body)); setPick(null); setPicking(false); });
   const choose = (key) => { setSlot(key); setAt(null); setPick(null); setPicking(false); };
-  const upload = (file, kind) => run(async () => setData(
-    await api(`${base}/documents?${new URLSearchParams({ filename: file.name, kind })}`, user, file)));
+  const upload = (file, kind, as_of) => run(async () => setData(
+    await api(`${base}/documents?${new URLSearchParams({ filename: file.name, kind, ...(as_of && { as_of }) })}`, file)));
+  const extract = (d) => run(async () => {
+    setFound(null);
+    const r = await api(`${base}/documents/${d.id}/extract`, {});
+    setData(r.appraisal);
+    setFound({ filename: d.filename, ...r.summary });
+  });
   const pickBox = (box) => run(async () => setPick({
-    ...at, ...(await api(`${base}/documents/${at.document_id}/pages/${at.page}/pick`, user, { box })) }));
+    ...at, ...(await api(`${base}/documents/${at.document_id}/pages/${at.page}/pick`, { box })) }));
 
-  useEffect(() => { run(async () => { setMeta(await api("/meta")); setList(await api("/appraisals")); }); }, []);
+  useEffect(() => { run(async () => {
+    const m = await api("/me");
+    setMe(m);
+    if (m.user) await start(m.user);
+  }); }, []);
 
+  if (!user) return <><header><span className="brand">Attestra</span></header><main>
+    {error && <p className="error" role="alert">{error}</p>}
+    {me && <SignIn setup={me.needs_setup} run={run} done={start} busy={busy} />}</main></>;
+
+  const editable = user.role === "MAKER" && data?.state === "DRAFT";
   const selected = data?.facts.find((f) => `${f.code} ${f.period}` === slot);
   const show = (code, period) => { setTab(TABS[0]); choose(`${code} ${period}`); };
+  const openPage = (to) => { setTab("Documents"); choose(null); setAt(to); };
   const here = (e) => e?.document_id === at?.document_id && e?.page === at?.page ? e.box : null;
   const stored = selected?.current && { ...selected.current.evidence, page: selected.current.page };
   const viewer = at && <Viewer base={base} documents={data.documents} at={at} setAt={setAt}
     box={pick ? here(pick) : here(stored)} onBack={() => { setAt(null); setPicking(false); }}
+    onRead={editable ? () => run(async () => setData(await api(`${base}/documents/${at.document_id}/pages/${at.page}/ocr`, {}))) : null} busy={busy}
     onPick={picking ? pickBox : null} onLink={() => setPick({ ...at, box: null })} />;
+  const count = { "Open items": data?.exceptions.filter((e) => e.blocks).length };
+  const screens = ["Appraisals", ...(user.role === "VIEWER" ? [] : ["Policy rules"]), ...(user.role === "ADMIN" ? ["People"] : [])];
 
   return <>
     <header>
-      <button className="brand" onClick={home}>Attestra</button>
-      <span className="company">{data?.company}</span>
-      <label>Acting as <select value={user} onChange={(e) => setUser(e.target.value)}>
-        {USERS.map((u) => <option key={u}>{u}</option>)}</select></label>
+      <button className="brand" onClick={() => go("Appraisals")}>Attestra</button>
+      {screens.map((x) => <button key={x} aria-current={!data && x === screen ? "page" : undefined} onClick={() => go(x)}>{x}</button>)}
+      <span className="company">{data && <>{data.company} <Pill s={data.state} /></>}</span>
+      <span>{user.name} <span className="muted">({words(user.role)})</span></span>
+      <button onClick={() => run(async () => { await api("/logout", {}); setData(null); setMe({ needs_setup: false, user: null }); })}>Sign out</button>
     </header>
     {data?.is_sample && <div className="banner">Sample data. This company is fictional and its numbers are made up.</div>}
     <main aria-busy={busy}>
       {error && <p className="error" role="alert">{error}</p>}
-      {!data ? <Home list={list} open={open} busy={busy} /> : <>
-        {data.warnings.map((w) => <p className="error" key={w}>{w}</p>)}
-        <nav>
-          {TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); setError(""); choose(null); }}>{t}</button>)}
-          <a className="button" href={`/api/appraisals/${data.id}/working.xlsx`}>Download IPO Working</a>
-        </nav>
+      {!data ? screen === "People" ? <Users roles={meta?.roles ?? []} run={run} busy={busy} />
+        : screen === "Policy rules" ? meta && <PolicyPack user={user} meta={meta} run={run} busy={busy} />
+          : <Home list={list} user={user} open={open} busy={busy} /> : <>
+        <nav>{TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined}
+          onClick={() => { setTab(t); setError(""); choose(null); }}>{t}{count[t] > 0 && <span className="count">{count[t]}</span>}</button>)}</nav>
         {tab === "Facts" && <Facts data={data} slot={slot} setSlot={choose} viewer={viewer}>
-          {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta}
+          {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta} editable={editable}
             documents={data.documents} pick={pick} openAt={(to, choosing) => { setAt(to); setPicking(choosing); setPick(null); }} post={post} busy={busy} />
             : <p className="muted">Select a fact to see its source, change it or verify it.</p>}
         </Facts>}
-        {tab === "Documents" && (viewer || <Documents data={data} meta={meta} upload={upload} openAt={setAt} busy={busy} />)}
+        {tab === "Documents" && (viewer || <Documents data={data} meta={meta} upload={upload} extract={extract} found={found}
+          openAt={setAt} editable={editable} busy={busy} />)}
         {tab === "Financials" && <Financials data={data} show={show} />}
         {tab === "Policy checks" && <Policy data={data} />}
+        {tab === "Open items" && <OpenItems data={data} post={post} openAt={openPage} show={show} editable={editable} busy={busy} />}
+        {tab === "IC Note" && <Note data={data} post={post} editable={editable} busy={busy} />}
+        {tab === "Scenario" && <Scenario base={base} data={data} run={run} busy={busy} />}
+        {tab === "Review" && <Review base={base} data={data} user={user} post={post} busy={busy} />}
         {tab === "Audit trail" && <Audit audit={data.audit} />}
       </>}
     </main>
   </>;
 }
 
-function Home({ list, open, busy }) {
+function Home({ list, user, open, busy }) {
   const create = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     open("/appraisals", { company: f.get("company"), latest_fy: Number(f.get("fy")) });
   };
-  return <div className="home">
+  const maker = user.role === "MAKER", viewer = user.role === "VIEWER";
+  return <div className={maker ? "home" : ""}>
     <section>
-      <h1>Appraisals</h1>
-      {list.length === 0 && <p className="muted">None yet. Open the sample to see how it works, or start a new one.</p>}
-      <ul className="list">{list.map((a) => <li key={a.id}><button onClick={() => open(`/appraisals/${a.id}`)}>
-        <b>{a.company}</b><span>Latest year FY{a.latest_fy}, created {new Date(a.created_at).toLocaleString()}</span></button></li>)}</ul>
-      <button disabled={busy} onClick={() => open("/sample", {})}>Create sample appraisal</button>
+      <h1>{viewer ? "Approved notes" : "Appraisals"}</h1>
+      {list.length === 0 && <p className="muted">{maker ? "None yet. Open the sample to see how it works, or start a new one." : "None yet."}</p>}
+      <ul className="list">{list.map((a) => <li key={a.id}>{viewer
+        ? <a className="button" href={`/api/appraisals/${a.id}/files/IC_Note.docx`}><b>{a.company}</b><span>Download the approved IC Note</span></a>
+        : <button onClick={() => open(`/appraisals/${a.id}`)}><b>{a.company} <Pill s={a.state} /></b>
+          <span>Latest year FY{a.latest_fy}, created {when(a.created_at)}</span></button>}</li>)}</ul>
+      {maker && <button disabled={busy} onClick={() => open("/sample", {})}>Create sample appraisal</button>}
     </section>
-    <form onSubmit={create}>
+    {maker && <form onSubmit={create}>
       <h2>New appraisal</h2>
       <label>Company<input name="company" required maxLength="200" /></label>
       <label>Latest audited year (FY)<input name="fy" type="number" min="2000" max="2100" defaultValue="2026" required /></label>
       <button className="primary" disabled={busy}>Create</button>
-    </form>
+    </form>}
   </div>;
 }
 
 function Facts({ data, slot, setSlot, viewer, children }) {
   const sections = [...new Set(data.facts.map((f) => f.section))];
-  const verified = data.facts.filter((f) => f.current?.status === "VERIFIED").length;
+  const done = data.facts.filter((f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status)).length;
   const cell = (f) => {
     const key = `${f.code} ${f.period}`;
     return <button className={`fact ${f.current?.status ?? "MISSING"}`} aria-pressed={key === slot} onClick={() => setSlot(key)}
       aria-label={`${f.label} ${f.period === "-" ? "" : f.period}, ${f.current?.display ?? "no value"}, ${words(f.current?.status ?? "MISSING")}`}>
-      {f.current?.display ?? "Add"}</button>;
+      {f.current?.status === "NOT_APPLICABLE" ? "n/a" : f.current?.display ?? "Add"}</button>;
   };
   return <div className={viewer ? "split reading" : "split"}>
     {viewer || <section>
-      <p className="muted">{verified} of {data.facts.length} facts verified. Only verified facts reach calculations and policy checks.</p>
+      <p className="muted">{done} of {data.facts.length} facts settled. Only verified facts reach calculations and policy checks.</p>
       <p className="legend"><i className="VERIFIED" />Verified <i className="PROPOSED" />Needs verification <i className="REJECTED" />Rejected <i className="MISSING" />Missing</p>
       {sections.map((s) => {
         const rows = Object.groupBy(data.facts.filter((f) => f.section === s), (f) => f.code);
         const yearly = s === "Financials";
         return <table key={s}>
           <thead><tr><th>{s}</th>{yearly ? data.years.map((y) => <th className="num" key={y}>{y}</th>) : <th className="num">Value</th>}</tr></thead>
-          <tbody>{Object.values(rows).map((fs) => <tr key={fs[0].code}><td>{fs[0].label}</td>
+          <tbody>{Object.values(rows).map((fs) => <tr key={fs[0].code}><td>{fs[0].label}{!fs[0].critical && <small>Optional</small>}</td>
             {fs.map((f) => <td className="num" key={f.period}>{cell(f)}</td>)}</tr>)}</tbody>
         </table>;
       })}
@@ -129,7 +169,7 @@ function Facts({ data, slot, setSlot, viewer, children }) {
 
 const EMPTY = { raw: "", scale: "", source: "", page: "", row_label: "", column_header: "", document_id: null, box: null };
 
-function Editor({ f, meta, documents, pick, openAt, post, busy }) {
+function Editor({ f, meta, editable, documents, pick, openAt, post, busy }) {
   const c = f.current;
   const proposal = f.code === PROPOSAL;
   const amount = f.unit === "INR";
@@ -141,6 +181,10 @@ function Editor({ f, meta, documents, pick, openAt, post, busy }) {
   }));
   const [open, setOpen] = useState(!c || c.missing_citation.length > 0);
   const [rejection, setRejection] = useState("");
+  const [why, setWhy] = useState("");
+  const [second, setSecond] = useState(false); // recording another source instead of correcting the value
+  const comparable = c && !proposal && ["PROPOSED", "VERIFIED"].includes(c.status);
+  const applies = c?.status !== "NOT_APPLICABLE";
   const set = (k) => (e) => setV({ ...v, [k]: e.target.value });
 
   useEffect(() => {
@@ -155,8 +199,10 @@ function Editor({ f, meta, documents, pick, openAt, post, busy }) {
 
   const save = (e) => {
     e.preventDefault();
-    post("/facts", { ...v, code: f.code, period: f.period, base_version: c?.version_no ?? 0, page: v.page ? Number(v.page) : null });
+    const { reason, ...cited } = { ...v, code: f.code, period: f.period, page: v.page ? Number(v.page) : null };
+    post(second ? "/second-sources" : "/facts", second ? cited : { ...cited, reason, base_version: c?.version_no ?? 0 });
   };
+  const mode = (other) => { setSecond(other); setV({ ...EMPTY, scale: amount ? "" : "UNITS", reason: "", ...(!other && Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k] ?? EMPTY[k]])), !other && c.evidence) }); };
   const decide = (verified) => post(`/facts/${c.id}/decision`, { verified, reason: rejection });
   const find = () => openAt({ document_id: v.document_id ?? documents[0].id, page: Number(v.document_id && v.page) || 1 }, true);
 
@@ -166,31 +212,33 @@ function Editor({ f, meta, documents, pick, openAt, post, busy }) {
       <p className="big">{c.display} <Pill s={c.status} /></p>
       {c.warning && <p className="error" role="alert">{c.warning}</p>}
       <dl>
-        <dt>As printed</dt><dd>{c.raw}{c.scale !== "UNITS" && ` (${words(c.scale)})`}</dd>
-        {!proposal && <><dt>Source</dt><dd>{c.source || "Not given"}{c.page && `, page ${c.page}`}</dd>
+        {applies && <><dt>As printed</dt><dd>{c.raw}{c.scale !== "UNITS" && ` (${words(c.scale)})`}</dd></>}
+        {!proposal && applies && <><dt>Source</dt><dd>{c.source || "Not given"}{c.page && `, page ${c.page}`}</dd>
           <dt>Page check</dt><dd className={c.evidence?.box ? "ok" : ""}>{!c.evidence ? "Typed reference, no file" : c.evidence.box
-            ? "Matched on the page" : "Page linked, not matched. Check by eye."}</dd>
+            ? (c.scanned ? "Matched on text read from a scan. Check by eye." : "Matched on the page") : "Page linked, not matched. Check by eye."}</dd>
           <dt>Row</dt><dd>{c.row_label || "Not given"}</dd>
           {yearly && <><dt>Column</dt><dd>{c.column_header || "Not given"}</dd></>}</>}
         {c.reason && <><dt>Reason</dt><dd>{c.reason}</dd></>}
         <dt>Version</dt><dd>{c.version_no}, by {c.actor}</dd>
       </dl>
       {c.evidence && <button onClick={() => openAt({ document_id: c.evidence.document_id, page: c.page }, false)}>Show on page</button>}
-      {c.status === "PROPOSED" && <div className="decide">
+      {editable && c.status === "PROPOSED" && <div className="decide">
         {c.missing_citation.length > 0 && <p className="error">Add before verifying: {c.missing_citation.join(", ")}.</p>}
         <button className="primary" disabled={busy || c.missing_citation.length > 0} onClick={() => decide(true)}>Verify</button>
         <label>Reason, if rejecting<input value={rejection} onChange={(e) => setRejection(e.target.value)} /></label>
         <button disabled={busy || !rejection.trim()} onClick={() => decide(false)}>Reject</button>
       </div>}
     </>}
-    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{c ? "Change this value" : "Add a value"}</summary>
+    {editable && <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{c ? "Change or compare" : "Add a value"}</summary>
       <form onSubmit={save}>
+        {comparable && <fieldset><label className="check"><input type="radio" checked={!second} onChange={() => mode(false)} />Correct this value</label>
+          <label className="check"><input type="radio" checked={second} onChange={() => mode(true)} />Record another source</label></fieldset>}
         {!proposal && (documents.length ? <button type="button" onClick={find}>Pick from a document</button>
           : <p className="muted">Upload a PDF in the Documents tab to pick the value from its page.</p>)}
         <label>Value as printed{options
           ? <select value={v.raw} onChange={set("raw")} required><option value="">Choose</option>{options.map((o) => <option key={o}>{o}</option>)}</select>
-          : <input value={v.raw} onChange={set("raw")} required maxLength="60" />}</label>
+          : <input value={v.raw} onChange={set("raw")} required maxLength="200" />}</label>
         {(amount || f.unit === "SHARES") && <label>Printed in<select value={v.scale} onChange={set("scale")} required>
           {amount && <option value="">Choose</option>}
           {meta?.scales.map((s) => <option key={s} value={s}>{s === "UNITS" ? (amount ? "rupees" : "units") : words(s)}</option>)}</select></label>}
@@ -201,33 +249,48 @@ function Editor({ f, meta, documents, pick, openAt, post, busy }) {
             <label>Page<input type="number" min="1" max="100000" value={v.page} onChange={set("page")} /></label></>}
           <label>Row label<input value={v.row_label} onChange={set("row_label")} maxLength="200" /></label>
           {yearly && <label>Column header<input value={v.column_header} onChange={set("column_header")} maxLength="200" /></label>}</>}
-        {(c || proposal) && <label>Reason{c && " for the change"}<input value={v.reason} onChange={set("reason")} required maxLength="2000" /></label>}
-        <button disabled={busy}>{c ? "Save new version" : "Save"}</button>
+        {(c || proposal) && !second && <label>Reason{c && " for the change"}<input value={v.reason} onChange={set("reason")} required maxLength="2000" /></label>}
+        <button disabled={busy}>{second ? "Compare with the current value" : c ? "Save new version" : "Save"}</button>
       </form>
-    </details>
+    </details>}
+    {editable && !proposal && applies && <details>
+      <summary>Does not apply</summary>
+      <form onSubmit={(e) => { e.preventDefault(); post("/facts/not-applicable", { code: f.code, period: f.period, base_version: c?.version_no ?? 0, reason: why }); }}>
+        <label>Why this does not apply<input value={why} onChange={(e) => setWhy(e.target.value)} required maxLength="2000" /></label>
+        <button disabled={busy}>Mark as not applicable</button>
+      </form>
+    </details>}
   </>;
 }
 
-function Documents({ data, meta, upload, openAt, busy }) {
+function Documents({ data, meta, upload, extract, found, openAt, editable, busy }) {
+  const [kind, setKind] = useState(meta?.kinds[0]);
+  const dated = meta?.dated_kinds.includes(kind);
   const send = async (e) => {
     e.preventDefault();
     const form = e.target, f = new FormData(form);
-    if (await upload(f.get("file"), f.get("kind"))) form.reset();
+    const taken = f.get("as_of");
+    if (await upload(f.get("file"), kind, taken && new Date(taken).toISOString())) { form.reset(); setKind(meta.kinds[0]); }
   };
   return <div className="home">
     <section>
-      <table><thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th>SHA-256</th></tr></thead>
+      <table><thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th>SHA-256</th>{editable && <th>AI</th>}</tr></thead>
         <tbody>{data.documents.map((d) => <tr key={d.id}><td><button onClick={() => openAt({ document_id: d.id, page: 1 })}>{d.filename}</button></td>
-          <td>{d.kind}</td><td className="num">{d.page_count}</td><td><code title={d.sha256}>{d.sha256.slice(0, 12)}</code></td></tr>)}</tbody></table>
+          <td>{d.kind}{d.as_of && <small>Taken {when(d.as_of)}</small>}</td><td className="num">{d.page_count}</td><td><code title={d.sha256}>{d.sha256.slice(0, 12)}</code></td>
+          {editable && <td>{d.internal ? <span className="muted">Internal, never sent</span> : <button disabled={busy} onClick={() => extract(d)}>Find facts</button>}</td>}</tr>)}</tbody></table>
       {data.documents.length === 0 && <p className="muted">No documents yet.</p>}
+      {editable && data.documents.length > 0 && <p className="muted">"Find facts" sends text from the likely pages to the Claude AI service. Use it for public documents only. Every suggestion still needs a person to verify it.</p>}
+      {found && <div className="panel" role="status"><b>{found.filename}</b>: {found.added} added for verification, {found.second_source} recorded as a second source, {found.same} already present.
+        {found.skipped.length > 0 && <details><summary>{found.skipped.length} suggestions refused</summary><ul>{found.skipped.map((x) => <li key={x}>{x}</li>)}</ul></details>}</div>}
     </section>
-    <form onSubmit={send}>
+    {editable && <form onSubmit={send}>
       <h2>Upload a PDF</h2>
       <label>File<input name="file" type="file" accept="application/pdf,.pdf" required /></label>
-      <label>Type<select name="kind">{meta?.kinds.map((k) => <option key={k}>{k}</option>)}</select></label>
+      <label>Type<select value={kind} onChange={(e) => setKind(e.target.value)}>{meta?.kinds.map((k) => <option key={k}>{k}</option>)}</select></label>
+      {dated && <label>Taken at<input name="as_of" type="datetime-local" required /></label>}
       <button className="primary" disabled={busy}>{busy ? "Working" : "Upload"}</button>
-      <p className="muted">Up to 80 MB. The file stays on this machine, in the app's database.</p>
-    </form>
+      <p className="muted">Up to 80 MB. The file is kept in the app's database.</p>
+    </form>}
   </div>;
 }
 
@@ -244,9 +307,10 @@ function Financials({ data, show }) {
   </table>;
   return <div className="split">
     <section>
-      {table("Financial analysis", data.results.filter((r) => r.scope !== "CASE"), data.years, (r, h) => r.period === h)}
+      {table("Financial analysis", data.results.filter((r) => ["YEAR", "GROWTH"].includes(r.scope)), data.years, (r, h) => r.period === h)}
       {table("Valuation and holding", data.results.filter((r) => r.scope === "CASE"), ["Lower band", "Upper band"],
         (r, h) => h.toUpperCase().startsWith(r.case))}
+      {table("Anchor allocation", data.results.filter((r) => r.scope === "ONCE"), ["Value"], () => true)}
     </section>
     <aside>{picked ? <>
       <h2>{picked.label}</h2>
@@ -287,8 +351,9 @@ function Audit({ audit }) {
     <table><thead><tr><th>#</th><th>When</th><th>Who</th><th>What</th><th>Hash</th></tr></thead>
       <tbody>{audit.events.toReversed().map((e) => {
         const p = JSON.parse(e.payload);
-        return <tr key={e.seq}><td>{e.seq}</td><td>{new Date(e.created_at).toLocaleString()}</td><td>{e.actor}</td>
-          <td>{words(e.action)}<small>{p.code ? `${p.code}${p.period === "-" ? "" : ` ${p.period}`} v${p.version}: ${p.raw}${p.scale === "UNITS" ? "" : ` ${words(p.scale)}`}` : p.company ?? `${p.filename}, ${p.pages} pages`}{p.reason && `. ${p.reason}`}</small></td>
+        return <tr key={e.seq}><td>{e.seq}</td><td>{when(e.created_at)}</td><td>{e.actor}</td>
+          <td>{words(e.action)}<small>{[p.code && `${p.code}${p.period === "-" ? "" : ` ${p.period}`}`, p.raw && `${p.raw}${p.scale && p.scale !== "UNITS" ? ` ${words(p.scale)}` : ""}`,
+            p.company, p.filename, p.section && words(p.section), p.item, p.body, p.reason].filter(Boolean).join(". ")}</small></td>
           <td><code title={e.hash}>{e.hash.slice(0, 12)}</code></td></tr>;
       })}</tbody></table>
   </section>;

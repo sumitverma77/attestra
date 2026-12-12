@@ -7,7 +7,7 @@ const place = ([x0, y0, x1, y1]) => ({
 });
 
 /** Shows one page. With onPick, clicking a word reports its box and Shift-click extends the selection. */
-export default function Viewer({ base, documents, at, setAt, box, onPick, onLink, onBack }) {
+export default function Viewer({ base, documents, at, setAt, box, onPick, onLink, onRead, onBack, busy }) {
   const doc = documents.find((d) => d.id === at.document_id);
   const url = `${base}/documents/${doc.id}`;
   const [page, setPage] = useState({ words: null, error: "" });
@@ -16,6 +16,8 @@ export default function Viewer({ base, documents, at, setAt, box, onPick, onLink
   const [hits, setHits] = useState(null);
   const mark = useRef(null);
 
+  const [reads, setReads] = useState(0); // counts scans read, to fetch the new text
+  const read = async () => { if (await onRead()) setReads(reads + 1); };
   useEffect(() => {
     let live = true;
     setPage({ words: null, error: "" });
@@ -23,7 +25,7 @@ export default function Viewer({ base, documents, at, setAt, box, onPick, onLink
     api(`${url}/pages/${at.page}`).then(
       (words) => live && setPage({ words, error: "" }), (e) => live && setPage({ words: null, error: e.message }));
     return () => { live = false; };
-  }, [url, at.page]);
+  }, [url, at.page, reads]);
   useEffect(() => setHits(null), [url]);
   const reveal = () => { mark.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
   useEffect(reveal, [at.page, wide]);
@@ -67,8 +69,9 @@ export default function Viewer({ base, documents, at, setAt, box, onPick, onLink
     {page.error && <p className="error">{page.error}</p>}
     {onPick && page.words && <p className="muted">{page.words.length
       ? "Click the value on the page. Shift-click another word to extend the selection."
-      : "This page is a scan with no readable text. Link the page, then type the value and check it by eye."}
+      : "This page is a scan. Read its text first, or link the page and type the value."}
       {" "}<button onClick={onLink}>Link page only</button></p>}
+    {onRead && page.words?.length === 0 && <p><button className="primary" disabled={busy} onClick={read}>{busy ? "Reading" : "Read the text on this scan"}</button></p>}
     <div className="paper">
       <div className={onPick ? "sheet picking" : "sheet"} style={{ width: wide ? "180%" : "100%" }}
         onPointerMove={(e) => onPick && setHover(wordAt(e))} onPointerLeave={() => setHover(null)} onClick={click}>
