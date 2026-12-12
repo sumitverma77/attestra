@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ai, auth, calc, conflicts, finder, ledger, note, packs, pages, sample, scenario, suggest, workflow
+from . import ai, auth, calc, conflicts, finder, ledger, note, packs, pages, sample, scenario, suggest, templates, workflow
 from .fields import FIELDS, OUTLOOKS, RATING_SCALE, expected_slots, years
 from .numbers import SCALES, NumberError, display
 
@@ -160,6 +160,7 @@ def view(s, a) -> dict:
     return {
         "id": a.id, "company": a.company, "is_sample": a.is_sample, "years": years(a.latest_fy),
         "state": case.state, "version_no": case.version_no,
+        "templates": {k: f"v{t.number}" for k, t in case.templates.items()},
         "facts": [{"code": c, "period": p, "label": FIELDS[c].label, "section": FIELDS[c].section,
                    "unit": FIELDS[c].unit, "critical": FIELDS[c].critical,
                    "current": _fact(facts[(c, p)], case) if (c, p) in facts else None}
@@ -346,6 +347,51 @@ def create_app(database_url: str | None = None) -> FastAPI:
         packs.approve(s, who, pack_id)
         s.commit()
         return policy_versions(s, who)
+
+    # Output templates
+
+    def office(data, kind, stem):
+        ext = templates.KINDS[kind][1]
+        return Response(data, media_type=TYPES[ext], headers={"Content-Disposition": f'attachment; filename="{stem}.{ext}"'})
+
+    @app.get("/api/templates")
+    def template_versions(s: Db, _: Reader):
+        return templates.as_json(s)
+
+    @app.post("/api/templates", status_code=201)
+    def propose_template(s: Db, who: Compliance, data: Annotated[bytes, Depends(upload)], kind: str,
+                         filename: Annotated[str, Query(min_length=1, max_length=200)],
+                         reason: Annotated[str, Query(max_length=2000)]):
+        templates.propose(s, who, kind, filename, data, reason)
+        s.commit()
+        return templates.as_json(s)
+
+    @app.get("/api/templates/starter/{kind}")
+    def starter_template(kind: str, _: Reader):
+        return office(templates.starter(kind), kind, f"Starter_{kind.title()}")
+
+    @app.post("/api/templates/{template_id}/approve")
+    def approve_template(template_id: str, s: Db, who: Compliance):
+        templates.approve(s, who, template_id)
+        s.commit()
+        return templates.as_json(s)
+
+    @app.post("/api/templates/{template_id}/stop")
+    def stop_template(template_id: str, s: Db, who: Compliance):
+        templates.stop(s, who, template_id)
+        s.commit()
+        return templates.as_json(s)
+
+    @app.get("/api/templates/{template_id}/file")
+    def template_file(template_id: str, s: Db, _: Reader):
+        t = templates.find(s, template_id)
+        return office(t.content, t.kind, f"Template_{t.kind.title()}_v{t.number}")
+
+    @app.get("/api/templates/{template_id}/preview")
+    def preview_template(template_id: str, appraisal: str, s: Db, who: Reader):
+        t = templates.find(s, template_id)
+        return office(workflow.preview(workflow.load(s, find(appraisal, s, who)), t), t.kind,
+                      f"Preview_{t.kind.title()}_v{t.number}")
 
     # Appraisals
 

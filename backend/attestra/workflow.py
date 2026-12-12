@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
-from . import calc, conflicts, ledger, note, packs, pages, policy, working
+from . import calc, conflicts, ledger, note, packs, pages, policy, templates, working
 from .fields import FIELDS, PROPOSAL, describe, expected_slots
 from .ledger import Base, LedgerError, new_id, now
 
@@ -90,6 +90,7 @@ class Case:
     comments: list
     signoffs: list
     events: list
+    templates: dict
 
 
 def _rows(s, table, appraisal_id, order):
@@ -120,7 +121,8 @@ def load(s, a) -> Case:
                 notes=note.current(s, a.id), evidence=ledger.evidence(s, a.id), documents=ledger.documents(s, a.id),
                 infos=ledger.infos(s, a.id), metas=ledger.metas(s, a.id), scanned=ledger.scanned(s, a.id),
                 comments=_rows(s, Comment, a.id, Comment.created_at),
-                signoffs=_rows(s, Signoff, a.id, Signoff.created_at), events=ledger.audit_events(s, a.id))
+                signoffs=_rows(s, Signoff, a.id, Signoff.created_at), events=ledger.audit_events(s, a.id),
+                templates=templates.current(s))
 
 
 def require_draft(s, a):
@@ -223,6 +225,8 @@ def content_hash(case: Case) -> str:
     body = [case.a.id, case.version_no, case.pack["id"], sorted(f.id for f in case.facts.values()),
             sorted(n.id for n in case.notes.values()), sorted(d.id for d in case.documents),
             sorted([c.alternative.id, c.resolution.id if c.resolution else ""] for c in case.conflicts)]
+    if case.templates:
+        body.append(sorted(t.id for t in case.templates.values()))
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
 
@@ -273,7 +277,8 @@ def _decide(s, case, actor, action, comment):
     s.add(d)
     s.flush()
     ledger.record(s, case.a.id, actor, f"VERSION_{action}", version=case.version_no, content_hash=d.content_hash,
-                  policy_version=case.pack["version"], reason=d.comment)
+                  policy_version=case.pack["version"], reason=d.comment,
+                  **({"templates": {k: t.sha256 for k, t in case.templates.items()}} if case.templates else {}))
     return d
 
 
@@ -288,12 +293,18 @@ def submit(s, a, actor, comment=""):
     blockers = [e["detail"] for e in exceptions(case) if e["blocks"]]
     if blockers:
         raise LedgerError(f"{len(blockers)} items must be settled first. The first is: {blockers[0]}.")
-    _check_note(note.build(case, case.events[-1].hash))
+    _check_note(case, _word(case, case.events[-1].hash))
     _decide(s, case, actor, "SUBMITTED", comment)
 
 
-def _check_note(data):
-    if bad := note.unsourced(data):
+def _word(case, head) -> bytes:
+    t = case.templates.get("NOTE")
+    return templates.fill_note(case, t, head) if t else note.build(case, head)
+
+
+def _check_note(case, data):
+    t = case.templates.get("NOTE")
+    if bad := templates.unsourced(data, t) if t else note.unsourced(data):
         raise LedgerError(f"The note contains numbers without a source: {', '.join(bad[:3])}.")
 
 
@@ -326,7 +337,7 @@ def approve(s, a, actor, seen_hash, comment=""):
     if actor in editors(s, case):
         raise LedgerError("You edited this appraisal, so someone else must approve it.")
     if case.decisions[-1].content_hash != content_hash(case):
-        raise ledger.StaleVersion("The policy or content changed after submission. Return it so it can be re-checked.")
+        raise ledger.StaleVersion("The policy, an output template or the content changed after submission. Return it so it can be re-checked.")
     if seen_hash != case.decisions[-1].content_hash:
         raise ledger.StaleVersion("This is not the version you reviewed. Reload and review it again.")
     if not ledger.chain_intact(case.events):
@@ -365,10 +376,19 @@ def settle_comment(s, a, actor, comment_id):
 
 def files(case: Case) -> dict[str, bytes]:
     head, problems = case.events[-1].hash, exceptions(case)
-    word = note.build(case, head)
-    _check_note(word) if case.state == "APPROVED" else None
-    return {"IPO_Working.xlsx": working.build(case, problems, head), "IC_Note.docx": word,
+    word, t = _word(case, head), case.templates.get("WORKING")
+    _check_note(case, word) if case.state == "APPROVED" else None
+    return {"IPO_Working.xlsx": templates.fill_working(case, t, problems, head) if t else working.build(case, problems, head),
+            "IC_Note.docx": word,
             "Exception_Report.xlsx": working.exception_report(case, problems, head)}
+
+
+
+def preview(case: Case, t) -> bytes:
+    """A template filled with an appraisal, for the person who approves the template."""
+    head = case.events[-1].hash
+    return (templates.fill_note(case, t, head, preview=True) if t.kind == "NOTE"
+            else templates.fill_working(case, t, exceptions(case), head, preview=True))
 
 
 def stored(s, appraisal_id) -> list[Artifact]:

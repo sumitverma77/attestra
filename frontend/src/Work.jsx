@@ -155,7 +155,7 @@ export function Review({ base, data, user, post, busy }) {
         </div>)}</>}
       <h2>Files</h2>
       <div className="files">{FILES.map(([name, label]) => <a className="button" key={name} href={`/api${base}/files/${name}`}><Icon n="download" />{label}</a>)}</div>
-      <p className="muted">{state === "APPROVED" ? "These are the approved files, stored at approval." : "Marked as draft until a checker approves this version."}</p>
+      <p className="muted">{state === "APPROVED" ? "These are the approved files, stored at approval." : "Marked as draft until a checker approves this version."}{state !== "APPROVED" && data.templates.NOTE && ` The note uses the bank's template ${data.templates.NOTE}.`}{state !== "APPROVED" && data.templates.WORKING && ` The working uses the bank's template ${data.templates.WORKING}.`}</p>
       {older.length > 0 && <details><summary>Earlier approved files</summary><div className="row">{older.map((f) =>
         <a className="button" key={`${f.version_no}${f.name}`} href={`/api${base}/files/${f.name}?version=${f.version_no}`}>v{f.version_no} {f.name}</a>)}</div></details>}
       <h2>History</h2>

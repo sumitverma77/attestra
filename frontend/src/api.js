@@ -2,7 +2,7 @@
 export async function api(path, body) {
   const file = body instanceof Blob;
   const r = await fetch(`/api${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": file ? "application/pdf" : "application/json" },
+    method: "POST", headers: { "Content-Type": file ? "application/octet-stream" : "application/json" },
     body: file ? body : JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));

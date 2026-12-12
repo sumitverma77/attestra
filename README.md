@@ -19,6 +19,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 - **Policy checks:** seven rules and three exposure limits, with the share of each limit used and the headroom. A check with unsettled inputs is blocked, never passed. One compliance officer writes the rules and another approves them.
 - **IC Note (Word):** every number comes from a fact, calculation or policy rule and carries a tag naming it. A typed number is flagged and stops submission. The recommendation is left to the authorised officer.
 - **IPO Working and exception report (Excel):** live formulas, citations, conflicts, open items and the full audit trail with old and new values.
+- **Output templates:** upload the bank's own Word or Excel layout with references such as `{{FIN.PAT@LATEST}}`. One compliance officer uploads it, another previews and approves it. Word notes get a list of sources at the end, and Excel files keep the standard sheets after the bank's own. Files with macros, outside links or references that cannot be filled are refused.
 - **Scenarios:** what-if calculations on a copy of the data. They never change the appraisal.
 - **Maker-checker:** submission is refused while anything critical is open. The checker confirms each sensitive item, and nobody can approve a version they edited. Approved files are stored and never change.
 - **Audit trail:** hash-chained events. Altering one breaks the chain.
@@ -33,7 +34,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 ## Limits of page reading
 
-Row, column and scale are suggested by rules, and can be wrong on unusual layouts such as labels that wrap over several lines. They are shown for a person to check before verifying.
+Row, column and scale are suggested by rules, and can be wrong on unusual layouts such as merged or rotated cells. They are shown for a person to check before verifying.
 
 Page reading uses PyMuPDF, which is licensed under AGPL or a commercial licence. Check that this suits you before distributing or hosting the app.
 
@@ -59,6 +60,14 @@ Open http://127.0.0.1:8000. The first visit sets up the administrator account. T
 3. Sign in as `maker` and choose **Create sample appraisal**. Verify the FY2026 profit, then add and verify the proposed application amount.
 4. Submit it under **Review**.
 5. Sign in as `checker`, confirm each item and approve. Download the files.
+
+### Use your own output layout
+
+1. Sign in as a compliance officer, open **Templates** and download a starter file.
+2. Restyle it in Word or Excel. Keep the references you need and delete the rest. `LATEST`, `PRIOR` and `EARLIEST` are the three years, `LOWER` and `UPPER` the price band.
+3. Upload it. The other compliance officer previews it with an appraisal and approves it.
+
+In Excel, money is filled in ₹ crore as a real number, so your own formulas can use it. Attestra does not check your formulas or fixed numbers; it lists them for the approver. Shapes and text boxes in Excel templates are not kept.
 
 ### AI suggestions
 

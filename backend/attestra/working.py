@@ -103,9 +103,11 @@ def exception_report(case, problems, audit_hash) -> bytes:
     return _save(wb, case, audit_hash)
 
 
-def build(case, problems, audit_hash) -> bytes:
-    wb = Workbook()
-    wb.remove(wb.active)
+def build(case, problems, audit_hash, wb=None) -> bytes:
+    """Adds the standard sheets to a new workbook, or after the sheets of the bank's own template."""
+    if wb is None:
+        wb = Workbook()
+        wb.remove(wb.active)
     pack = case.pack
     _sheet(wb, case, "Cover", ["Item", "Detail"], [28, 90], [
         ["Company", case.a.company], ["Version", f"{case.version_no}, {case.state.lower()}"],

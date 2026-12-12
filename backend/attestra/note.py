@@ -208,6 +208,34 @@ def _cell(cell, c):
         _write(p, f" [{c['cite']}]", "cite:" + c["tag"], small=True)
 
 
+def write_tables(case, section, new_grid):
+    """Yields after each table, so the caller can add space."""
+    for table in tables(case, section):
+        grid = new_grid(1 + len(table["heads"]))
+        for cell, head in zip(grid.rows[0].cells[1:], table["heads"]):
+            _write(cell.paragraphs[0], head, f"period:{head}" if head.startswith("FY") else "", bold=True)
+        for row in table["rows"]:
+            cells = grid.add_row().cells
+            _write(cells[0].paragraphs[0], row["label"], f"label:{row['label']}")
+            for cell, c in zip(cells[1:], row["cells"]):
+                _cell(cell, c)
+        yield
+
+
+def write_checks(case, new_grid, new_paragraph):
+    grid = new_grid(5)
+    for cell, head in zip(grid.rows[0].cells, ("Rule", "Requirement", "Clause", "Result", "Status")):
+        _write(cell.paragraphs[0], head, bold=True)
+    for c in case.checks:
+        tag = f"policy:{case.pack['id']}#{c.rule_id}"
+        values = (c.rule_id, c.threshold, case.pack["rules"][c.rule_id]["clause"] or "Not confirmed",
+                  c.actual or c.trace, c.status.replace("_", " "))
+        for cell, text in zip(grid.add_row().cells, values):
+            _write(cell.paragraphs[0], text, tag)
+    if case.head["withheld"]:
+        _write(new_paragraph(), f"No overall conclusion: {'; '.join(case.head['withheld'])}.", f"policy:{case.pack['id']}")
+
+
 def build(case, audit_hash: str) -> bytes:
     doc = Word()
     doc.styles["Normal"].font.name, doc.styles["Normal"].font.size = "Calibri", Pt(10.5)
@@ -225,6 +253,10 @@ def build(case, audit_hash: str) -> bytes:
     _write(p, "System calculation", mark="C")
     _write(p, "  |  ")
     _write(p, "AI-drafted text", mark="AI")
+
+    def grid(columns):
+        return doc.add_table(rows=1, cols=columns, style="Light Grid Accent 1")
+
     for t in TEMPLATE:
         _write(doc.add_heading(level=1), t["title"])
         body, origin, _ = body_of(case, t["id"])
@@ -234,29 +266,10 @@ def build(case, audit_hash: str) -> bytes:
             p = doc.add_paragraph()
             for part in parts(case, line):
                 _write(p, part["text"], part.get("tag", ""), part.get("mark") or ("AI" if origin == "AI" else ""))
-        for table in tables(case, t):
-            grid = doc.add_table(rows=1, cols=1 + len(table["heads"]), style="Light Grid Accent 1")
-            for cell, head in zip(grid.rows[0].cells[1:], table["heads"]):
-                _write(cell.paragraphs[0], head, f"period:{head}" if head.startswith("FY") else "", bold=True)
-            for row in table["rows"]:
-                cells = grid.add_row().cells
-                _write(cells[0].paragraphs[0], row["label"], f"label:{row['label']}")
-                for cell, c in zip(cells[1:], row["cells"]):
-                    _cell(cell, c)
+        for _ in write_tables(case, t, grid):
             doc.add_paragraph()
         if t.get("checks"):
-            grid = doc.add_table(rows=1, cols=5, style="Light Grid Accent 1")
-            for cell, head in zip(grid.rows[0].cells, ("Rule", "Requirement", "Clause", "Result", "Status")):
-                _write(cell.paragraphs[0], head, bold=True)
-            for c in case.checks:
-                tag = f"policy:{case.pack['id']}#{c.rule_id}"
-                values = (c.rule_id, c.threshold, case.pack["rules"][c.rule_id]["clause"] or "Not confirmed",
-                          c.actual or c.trace, c.status.replace("_", " "))
-                for cell, text in zip(grid.add_row().cells, values):
-                    _write(cell.paragraphs[0], text, tag)
-            if case.head["withheld"]:
-                _write(doc.add_paragraph(), f"No overall conclusion: {'; '.join(case.head['withheld'])}.",
-                       f"policy:{case.pack['id']}")
+            write_checks(case, grid, doc.add_paragraph)
     _write(doc.sections[0].footer.paragraphs[0], f"Audit hash {audit_hash}", "meta:audit", small=True)
     doc.core_properties.comments = f"Audit hash {audit_hash}"
     out = BytesIO()

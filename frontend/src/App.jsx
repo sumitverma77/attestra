@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Password, PolicyPack, SignIn, Users } from "./Account.jsx";
+import { Password, PolicyPack, SignIn, Templates, Users } from "./Account.jsx";
 import { api } from "./api.js";
 import Overview from "./Overview.jsx";
 import { Brand, Icon, Meter, Pill, Tile, Trends, when, words } from "./ui.jsx";
@@ -97,7 +97,7 @@ export default function App() {
     onRead={editable ? () => run(async () => setData(await api(`${base}/documents/${at.document_id}/pages/${at.page}/ocr`, {}))) : null} busy={busy}
     onPick={picking ? pickBox : null} onLink={() => setPick({ ...at, box: null })} />;
   const count = { "Open items": data?.exceptions.filter((e) => e.blocks).length };
-  const screens = [["Appraisals", "home"], ...(user.role === "VIEWER" ? [] : [["Policy rules", "shield"]]), ...(user.role === "ADMIN" ? [["People", "people"]] : [])];
+  const screens = [["Appraisals", "home"], ...(user.role === "VIEWER" ? [] : [["Policy rules", "shield"], ["Templates", "note"]]), ...(user.role === "ADMIN" ? [["People", "people"]] : [])];
   const turn = (t) => { setTab(t); setError(""); choose(null); };
   const signOut = () => run(async () => { await api("/logout", {}); setData(null); setMe({ needs_setup: false, user: null }); });
   const link = (name, icon, on, act, extra) => <button key={name} aria-current={on ? "page" : undefined} onClick={act}><Icon n={icon} />{name}{extra}</button>;
@@ -116,6 +116,7 @@ export default function App() {
       {!data ? screen === "People" ? <Users user={user} roles={meta?.roles ?? []} run={run} busy={busy} />
         : screen === "Change password" ? <Password run={run} busy={busy} />
         : screen === "Policy rules" ? meta && <PolicyPack user={user} meta={meta} run={run} busy={busy} />
+        : screen === "Templates" ? <Templates user={user} list={list} run={run} busy={busy} />
           : <Home list={list} user={user} open={open} busy={busy} go={go} /> : <>
         <header className="top"><h1>{data.company}</h1><Pill s={data.state} />
           <div className="row"><a className="button" href={`/api${base}/files/IC_Note.docx`}>Download IC Note</a><a className="button" href={`/api${base}/files/IPO_Working.xlsx`}>Download IPO Working</a></div>
