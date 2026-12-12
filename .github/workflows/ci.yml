@@ -139,8 +139,9 @@ jobs:
           sudo env FIXED_IP= BUCKET=b VOLUME=vol-0123 AWS_DEFAULT_REGION=ap-south-1 bash /tmp/user-data || { sudo tail -40 /var/log/attestra-setup.log; exit 1; }
           sudo docker info --format '{{.DockerRootDir}}' | grep -qx /data/docker
           sudo docker load -q -i /tmp/images.tar
-      - name: First release
+      - name: First release, after one that failed
         run: |
+          if sudo bash infra/release.sh app:bad localhost attestra; then echo "The broken release was accepted"; exit 1; fi
           sudo bash infra/release.sh app:good localhost attestra
           cd /data/attestra && sudo python3 deploy/smoke.py first
           sudo grep -q "$(sudo sed -n 's/^ATTESTRA_SETUP_CODE=//p' .env)" /fake/log

@@ -19,15 +19,15 @@ fi
 mkdir -p "$APP"
 cd "$APP"
 first=no
-[ -e .env ] || first=yes
+[ -e .released ] || first=yes # no release has been healthy yet
 if [ $first = no ]; then
   docker compose exec -T backup sh /backup.sh
   /etc/cron.hourly/attestra-backup
   rsync -a --delete --exclude /backups ./ "$OLD/"
 fi
-rsync -a --delete --exclude /.env --exclude /backups --exclude /.server-ready "$NEW/" ./
+rsync -a --delete --exclude /.env --exclude /backups --exclude /.server-ready --exclude /.released "$NEW/" ./
 if [ $first = yes ]; then
-  sh deploy/init.sh "$ADDRESS" > /dev/null
+  [ -e .env ] || sh deploy/init.sh "$ADDRESS" > /dev/null
   aws ssm put-parameter --overwrite --type SecureString --name "/$NAME/setup-code" \
     --value "$(sed -n 's/^ATTESTRA_SETUP_CODE=//p' .env)" > /dev/null
 fi
@@ -35,6 +35,7 @@ setting SITE_ADDRESS "$ADDRESS"
 setting APP_IMAGE "$IMAGE"
 
 if start; then
+  touch .released
   docker image prune -af --filter until=336h > /dev/null
   echo "Release is healthy: $IMAGE"
   exit
