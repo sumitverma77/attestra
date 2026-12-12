@@ -1,0 +1,18 @@
+{
+  "name": "AU-EQ-IPO",
+  "version": "draft-0",
+  "confirmed": false,
+  "source": "Thresholds from the hackathon problem statement. Clauses and limit amounts await the Investment Policy extract.",
+  "rules": {
+    "R1": {"title": "Credit rating BBB- stable or better", "clause": null, "grade": "BBB-"},
+    "R2": {"title": "Post-issue market cap at least ₹2,000 crore", "clause": null, "threshold": "20000000000"},
+    "R3": {"title": "Profitable in each of the preceding three years", "clause": null},
+    "R4": {"title": "Post-issue free float at least 10%", "clause": null, "threshold": "0.10"},
+    "R5": {"title": "Bank holding below 1%", "clause": null, "threshold": "0.01"},
+    "R6": {"title": "Industry / group allotment within ₹50 crore", "clause": null, "threshold": "500000000"},
+    "R7": {"title": "Stop-loss 5% below acquisition price", "clause": null, "threshold": "0.05"},
+    "L1": {"title": "Issuer limit", "clause": null, "threshold": null},
+    "L2": {"title": "Annual equity investment limit", "clause": null, "threshold": null},
+    "L3": {"title": "Overall capital market exposure limit", "clause": null, "threshold": null}
+  }
+}

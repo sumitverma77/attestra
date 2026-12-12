@@ -1,0 +1,21 @@
+[project]
+name = "attestra"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "sqlalchemy>=2.0", "psycopg[binary]>=3.2", "openpyxl>=3.1", "pydantic>=2.8"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "formulas>=1.2"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["attestra"]
+
+[tool.setuptools.package-data]
+attestra = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

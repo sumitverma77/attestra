@@ -1,0 +1,197 @@
+"""Deterministic calculation engine.
+
+One expression per metric is parsed once, evaluated here with Decimal, and translated to an Excel
+formula by `to_excel`. Agreement between the two proves rendering only. Correctness is checked by
+the hand-computed answer key in tests/test_golden.py.
+"""
+import ast
+from dataclasses import dataclass, field
+from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Context, Decimal, localcontext
+
+from .fields import PROPOSAL, describe, years
+
+CONTEXT = Context(prec=34, rounding=ROUND_HALF_EVEN)
+CASES = ["LOWER", "UPPER"]
+
+
+@dataclass(frozen=True)
+class Value:
+    """What the ledger returns for one slot: an eligible value, or the reason there is none."""
+    number: Decimal | None = None
+    text: str | None = None
+    version_id: str | None = None
+    reason: str | None = None  # MISSING, UNVERIFIED, REJECTED
+
+    @property
+    def ok(self) -> bool:
+        return self.reason is None
+
+
+@dataclass(frozen=True)
+class Def:
+    code: str
+    label: str
+    unit: str
+    scope: str  # YEAR, GROWTH (needs a prior year), CASE (per price)
+    expr: str
+    inputs: dict[str, str]
+    positive: tuple[str, ...] = ()  # sub-expressions that must be above zero
+    note: str = ""
+
+
+@dataclass
+class Result:
+    code: str
+    period: str
+    case: str
+    status: str  # OK, DIV_BY_ZERO, NOT_MEANINGFUL, MISSING_INPUT, BLOCKED_INPUT
+    value: Decimal | None = None
+    inputs: list[dict] = field(default_factory=list)
+    detail: str = ""
+
+    @property
+    def key(self):
+        return self.code, self.period, self.case
+
+
+_PRICE = "PRICE"
+DEFS = [
+    Def("REV_GROWTH", "Revenue growth", "FRACTION", "GROWTH", "now / prior - 1",
+        {"now": "FIN.REV_OPS@t", "prior": "FIN.REV_OPS@t-1"}, ("prior",)),
+    Def("PAT_GROWTH", "PAT growth", "FRACTION", "GROWTH", "now / prior - 1",
+        {"now": "FIN.PAT@t", "prior": "FIN.PAT@t-1"}, ("prior",)),
+    Def("EBITDA", "EBITDA", "INR", "YEAR", "pbt + fin_cost + da - other_income",
+        {"pbt": "FIN.PBT@t", "fin_cost": "FIN.FIN_COST@t", "da": "FIN.DA@t", "other_income": "FIN.OTHER_INCOME@t"},
+        note="Excludes other income"),
+    Def("EBITDA_MARGIN", "EBITDA margin", "FRACTION", "YEAR", "ebitda / revenue",
+        {"ebitda": "CALC.EBITDA@t", "revenue": "FIN.REV_OPS@t"}, ("revenue",)),
+    Def("PAT_MARGIN", "PAT margin", "FRACTION", "YEAR", "pat / revenue",
+        {"pat": "FIN.PAT@t", "revenue": "FIN.REV_OPS@t"}, ("revenue",), "On revenue from operations"),
+    Def("DEBT_EQUITY", "Debt / equity", "X", "YEAR", "borrowings / equity",
+        {"borrowings": "FIN.BORROWINGS@t", "equity": "FIN.TOTAL_EQUITY@t"}, ("equity",)),
+    Def("ROE", "Return on equity", "FRACTION", "YEAR", "pat / equity",
+        {"pat": "FIN.PAT@t", "equity": "FIN.TOTAL_EQUITY@t"}, ("equity",), "On closing equity"),
+    Def("ROCE", "Return on capital employed", "FRACTION", "YEAR", "(pbt + fin_cost) / (equity + borrowings)",
+        {"pbt": "FIN.PBT@t", "fin_cost": "FIN.FIN_COST@t", "equity": "FIN.TOTAL_EQUITY@t",
+         "borrowings": "FIN.BORROWINGS@t"}, ("equity + borrowings",), "Cash is not deducted"),
+    Def("FRESH_SHARES", "Fresh issue shares", "SHARES", "CASE", "floor(fresh / price)",
+        {"fresh": "ISSUE.FRESH_AMOUNT", "price": _PRICE}, ("price",), "Rounded down; confirm against the RHP"),
+    Def("POST_ISSUE_SHARES", "Post-issue shares", "SHARES", "CASE", "pre + fresh",
+        {"pre": "CAP.PRE_ISSUE_SHARES", "fresh": "CALC.FRESH_SHARES"}),
+    Def("POST_ISSUE_MCAP", "Post-issue market cap", "INR", "CASE", "shares * price",
+        {"shares": "CALC.POST_ISSUE_SHARES", "price": _PRICE}),
+    Def("PE_POST", "P/E", "X", "CASE", "mcap / pat",
+        {"mcap": "CALC.POST_ISSUE_MCAP", "pat": "FIN.PAT@latest"}, ("pat",), "Post-issue, latest full year"),
+    Def("EV", "Enterprise value", "INR", "CASE", "mcap + borrowings - cash",
+        {"mcap": "CALC.POST_ISSUE_MCAP", "borrowings": "FIN.BORROWINGS@latest", "cash": "FIN.CASH@latest"},
+        note="Fresh issue proceeds are not added to cash"),
+    Def("EV_EBITDA", "EV / EBITDA", "X", "CASE", "ev / ebitda",
+        {"ev": "CALC.EV", "ebitda": "CALC.EBITDA@latest"}, ("ebitda",)),
+    Def("P_S", "Price / sales", "X", "CASE", "mcap / revenue",
+        {"mcap": "CALC.POST_ISSUE_MCAP", "revenue": "FIN.REV_OPS@latest"}, ("revenue",)),
+    Def("P_B_POST", "Price / book", "X", "CASE", "mcap / (equity + fresh)",
+        {"mcap": "CALC.POST_ISSUE_MCAP", "equity": "FIN.TOTAL_EQUITY@latest", "fresh": "ISSUE.FRESH_AMOUNT"},
+        ("equity + fresh",), "Book value includes the fresh issue amount"),
+    Def("FREE_FLOAT", "Post-issue free float", "FRACTION", "CASE", "1 - promoter / shares",
+        {"promoter": "CAP.PROMOTER_POST_SHARES", "shares": "CALC.POST_ISSUE_SHARES"}, ("shares",),
+        "All holders outside the promoter group"),
+    Def("PROPOSED_SHARES", "Shares for the proposed amount", "SHARES", "CASE", "floor(amount / (price * lot)) * lot",
+        {"amount": PROPOSAL, "price": _PRICE, "lot": "ISSUE.LOT_SIZE"}, ("price", "lot"), "Whole lots, full allotment"),
+    Def("BANK_HOLDING", "Bank holding after the issue", "FRACTION", "CASE", "(existing + proposed) / shares",
+        {"existing": "BANK.EXISTING_SHARES", "proposed": "CALC.PROPOSED_SHARES", "shares": "CALC.POST_ISSUE_SHARES"},
+        ("shares",)),
+]
+BY_CODE = {d.code: d for d in DEFS}
+
+
+def _evaluate(node, names):
+    if isinstance(node, ast.Expression):
+        return _evaluate(node.body, names)
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return Decimal(node.value)
+    if isinstance(node, ast.Name):
+        return names[node.id]
+    if isinstance(node, ast.BinOp):
+        a, b = _evaluate(node.left, names), _evaluate(node.right, names)
+        match node.op:
+            case ast.Add(): return a + b
+            case ast.Sub(): return a - b
+            case ast.Mult(): return a * b
+            case ast.Div(): return a / b
+    if isinstance(node, ast.Call) and node.func.id == "floor":
+        return _evaluate(node.args[0], names).to_integral_value(ROUND_FLOOR)
+    raise ValueError(f"Unsupported expression: {ast.dump(node)}")
+
+
+def to_excel(expr: str, cells: dict[str, str]) -> str:
+    def walk(node):
+        if isinstance(node, ast.Constant):
+            return str(node.value)
+        if isinstance(node, ast.Name):
+            return cells[node.id]
+        if isinstance(node, ast.BinOp):
+            op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}[type(node.op)]
+            return f"({walk(node.left)}{op}{walk(node.right)})"
+        return f"ROUNDDOWN({walk(node.args[0])},0)"
+    return "=" + walk(ast.parse(expr, mode="eval").body)
+
+
+def _locate(ref: str, t: int, case: str, periods: list[str]):
+    """Turn an input reference into ('fact', code, period) or ('calc', code, period, case)."""
+    if ref == _PRICE:
+        return "fact", f"PRICE.{case}", "-"
+    code, _, when = ref.partition("@")
+    period = {"": "-", "t": periods[t] if t < 3 else None, "t-1": periods[t + 1] if t < 2 else None,
+              "latest": periods[0]}[when]
+    if code.startswith("CALC."):
+        code = code[5:]
+        return ("calc", code, "-", case) if BY_CODE[code].scope == "CASE" else ("calc", code, period, "-")
+    return "fact", code, period
+
+
+def compute(values: dict[tuple[str, str], Value], latest_fy: int) -> dict[tuple, Result]:
+    periods = years(latest_fy)
+    out: dict[tuple, Result] = {}
+    for d in DEFS:
+        slots = {"YEAR": [(i, "-") for i in range(3)], "GROWTH": [(i, "-") for i in range(2)],
+                 "CASE": [(0, c) for c in CASES]}[d.scope]
+        for t, case in slots:
+            result = _one(d, t, case, periods, values, out)
+            out[result.key] = result
+    return out
+
+
+def _one(d: Def, t, case, periods, values, done) -> Result:
+    names, inputs, problems = {}, [], []
+    for name, ref in d.inputs.items():
+        kind, code, *rest = _locate(ref, t, case, periods)
+        if kind == "fact":
+            v = values.get((code, rest[0]), Value(reason="MISSING"))
+            inputs.append({"name": name, "kind": "fact", "code": code, "period": rest[0], "version_id": v.version_id})
+            if v.ok:
+                names[name] = v.number
+            else:
+                status = "MISSING_INPUT" if v.reason == "MISSING" else "BLOCKED_INPUT"
+                problems.append((status, describe(code, rest[0], v.reason)))
+        else:
+            r = done[(code, *rest)]
+            inputs.append({"name": name, "kind": "calc", "code": code, "period": rest[0], "case": rest[1]})
+            if r.status == "OK":
+                names[name] = r.value
+            else:
+                problems.append((r.status, r.detail))
+    result = Result(d.code, "-" if d.scope == "CASE" else periods[t], case, "OK", inputs=inputs)
+    if problems:
+        order = ["BLOCKED_INPUT", "MISSING_INPUT", "DIV_BY_ZERO", "NOT_MEANINGFUL"]
+        result.status = min((p[0] for p in problems), key=order.index)
+        result.detail = "; ".join(dict.fromkeys(p[1] for p in problems))
+        return result
+    with localcontext(CONTEXT):
+        for guard in d.positive:
+            g = _evaluate(ast.parse(guard, mode="eval"), names)
+            if g <= 0:
+                result.status = "DIV_BY_ZERO" if g == 0 else "NOT_MEANINGFUL"
+                result.detail = f"{guard} is {'zero' if g == 0 else 'negative'}"
+                return result
+        result.value = _evaluate(ast.parse(d.expr, mode="eval"), names)
+    return result
