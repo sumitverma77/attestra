@@ -105,6 +105,14 @@ jobs:
           terraform validate
           terraform test
       - run: shellcheck infra/*.sh infra/tests/*.sh deploy/*.sh
+      - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+      - name: The guard stops a plan that would delete the data
+        run: |
+          plan() { echo "{\"resource_changes\":[{\"address\":\"x\",\"type\":\"$1\",\"change\":{\"actions\":$2}}]}" > /tmp/p.json; }
+          plan aws_ebs_volume '["delete","create"]'
+          if bash infra/plan-guard.sh /tmp/p.json; then exit 1; fi
+          plan aws_instance '["update"]'
+          bash infra/plan-guard.sh /tmp/p.json
 
   server:
     runs-on: ubuntu-24.04

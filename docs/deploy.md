@@ -2,7 +2,7 @@
 
 Four containers: an HTTPS proxy (Caddy), the app, PostgreSQL and a daily backup. Everything users enter, uploaded files included, is in the database.
 
-On AWS, [one command](aws.md) does all of this for you.
+For AWS, use the [pipeline](aws.md): it sets up the server and releases each merge to `main`.
 
 **Before you start:** use sample data and public documents only, unless the bank's IT team runs the server. See "Before real use" in the [README](../README.md), including the PyMuPDF licence.
 
@@ -64,4 +64,4 @@ A host that runs a container from a `Dockerfile` also works. Give it `DATABASE_U
 
 ## What is tested
 
-On every push, CI builds these containers, sets the app up over HTTPS, uploads a document, takes a backup, deletes the database, restores it, and restarts everything. A public domain certificate and a bank network are not covered.
+On every pull request and merge, CI builds these containers, sets the app up over HTTPS, uploads a document, takes a backup, deletes the database, restores it, and restarts everything. A public domain certificate and a bank network are not covered.

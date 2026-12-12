@@ -1,48 +1,54 @@
-# Put Attestra on AWS with one command
+# AWS and the pipeline
 
-You need an AWS account and the file `attestra.zip`. Nothing is installed on your computer, and you create no keys.
+Terraform describes the AWS setup (`infra/`), and GitHub Actions runs it. Nobody changes the server by hand.
 
-1. Sign in at https://console.aws.amazon.com and choose the region at the top right, such as **Asia Pacific (Mumbai)**.
-2. Open **CloudShell** (the `>_` icon in the top bar).
-3. Choose **Actions > Upload file** and pick `attestra.zip`.
-4. Paste this, with your own email address:
+| Event | What happens |
+|---|---|
+| Pull request | Tests, checks and the Terraform plan as a comment |
+| Merge to `main` | The same tests, then Terraform applies changes, the container is built, stored and released |
+| Merge that only changes docs or tests | Tests only |
 
-```
-unzip -qo attestra.zip && bash attestra/deploy/aws.sh --email you@example.com
-```
+Terraform works out what differs and changes only that. A release starts with a backup. If the new version is not healthy, the server goes back to the previous one and the pipeline fails. The pipeline refuses to delete or replace the server, its data disk or its files.
 
-It takes 10 to 20 minutes and prints the address and the **setup code**. Open the address at once, enter the code and create the administrator. If the window closes, run the same command again.
+GitHub signs in to AWS with short-lived access (OIDC), so no AWS keys are stored. Pull requests get read-only access without backups and secrets; only `main` can change things.
 
-To make the zip yourself: `git archive --format=zip --prefix=attestra/ -o attestra.zip HEAD`.
+## Set it up once
 
-## What it makes
+Use a separate AWS account for this if you can: whoever can push to `main` can change what runs there.
 
-One `t3.medium` server with Ubuntu, a separate encrypted 50 GB data disk, a fixed address, a firewall, a private S3 bucket, server alarms and a monthly cost alert at 80% of 60 USD. **AWS charges for these from the moment they exist.** The alert only sends an email; it does not stop the charges.
+1. Sign in to the AWS console, choose the region at the top right, such as Asia Pacific (Mumbai), and open **CloudShell** (`>_`).
+2. Choose **Actions > Upload file**, pick `infra/bootstrap.sh`, and run `bash bootstrap.sh`.
+3. It prints two values. In GitHub, open **Settings > Secrets and variables > Actions > Variables** and add them: `AWS_ACCOUNT_ID` and `AWS_REGION`.
+4. Optional variables: `ATTESTRA_ALERT_EMAIL` for alarms and the cost alert, `ATTESTRA_DOMAIN` for your own domain.
+5. In GitHub, open **Actions > Pipeline > Run workflow**.
 
-- Only ports 80 and 443 are open. To reach the server, use **EC2 > Connect > Session Manager**.
-- New backups are copied to the bucket every hour and kept there for 35 days.
-- The database, its password and the recent backups are on the data disk.
+Until `AWS_ACCOUNT_ID` is set, the pipeline only runs the tests. The first release takes about 20 to 30 minutes. **AWS charges from then on.**
+
+The run's summary shows the address. Get the setup code in AWS under **Systems Manager > Parameter Store > /attestra/setup-code**, open the address and create the administrator at once.
+
+## What Terraform makes
+
+One `t3.medium` Ubuntu server, an encrypted 50 GB data disk, a fixed address, a firewall with only ports 80 and 443 open, a container registry, a private bucket and, with an email address, alarms and a monthly cost alert at 80% of 60 USD. The alert does not stop charges.
+
+Backups are made daily and before each release, copied to the bucket every hour and kept there for 35 days. To reach the server, use **EC2 > Connect > Session Manager**. To restore a backup, see [deploy.md](deploy.md); the app is in `/data/attestra`.
 
 ## Your own domain
 
-The free address ends in `sslip.io`, a public service that turns an IP into a name. Use it for demos. For regular use, point the DNS `A` record of your domain to the server's IP, then run:
+Without one, the address ends in `sslip.io`, a public service that turns an IP into a name. That is for demos. For regular use, point the domain's DNS `A` record to the server IP in the run's summary, set `ATTESTRA_DOMAIN`, and run the pipeline.
 
-```
-bash attestra/deploy/aws.sh --domain attestra.example.com
-```
+## Undo a release
 
-## Update
+Revert the pull request and merge the revert. The old code goes out as a new release.
 
-Upload the new zip and run the command from step 4 again. It makes a backup first.
+## Remove everything
 
-## Remove it
+**Actions > Remove from AWS > Run workflow**. A last snapshot of the data disk and the bucket with the backups are kept and cost a little; delete them in AWS when you no longer need them.
 
-Delete the stack called `attestra` under **CloudFormation**. This stops the server for good. A snapshot of the data disk and the bucket are kept and still cost a little; delete them under **EC2 > Snapshots** and **S3** when you no longer need the data.
+## Good to know
 
-## If it fails
-
-The command prints the reason and the last lines of the log, and AWS removes the server again. The full log is in the bucket, under `logs/`.
+- GitHub does not enforce "pull requests only" on private repositories of free accounts. On a paid plan, protect `main` and require the pipeline's checks.
+- Ubuntu installs security updates by itself. New base images do not replace the server.
 
 ## What is tested
 
-CI checks the template, and runs the real server installation, an update, a backup copy and a restart on a fresh Ubuntu machine. AWS itself is replaced by a stand-in there, so the AWS part has not been run on a real account.
+Each run checks the Terraform files against a stand-in for AWS, and tests the server scripts on a fresh Ubuntu machine: first start, release, a broken release that goes back, backup copy and restart. **The AWS side, including sign-in, the registry and removal, has not been run on a real account yet.**
