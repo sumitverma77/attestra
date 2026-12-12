@@ -75,7 +75,8 @@ def _pdf():
 def load(s, actor, pending=True, proposal=None):
     a = ledger.create_appraisal(s, "Sample Optics Limited (fictional)", LATEST_FY, actor, is_sample=True)
     data, spots = _pdf()
-    doc = ledger.add_document(s, a, actor, FILENAME, "RHP", data)
+    doc = ledger.add_document(s, a, actor, FILENAME, "RHP", data,
+                              owner="Sample Optics Limited (fictional)", edition="Sample edition")
     pdf = ledger.open_document(s, doc)
     rows = [(c, f"FY{LATEST_FY - i}", str(x), "CRORE") for c, xs in _YEARLY.items() for i, x in enumerate(xs)]
     rows += [(c, "-", raw, scale) for c, (raw, scale) in (_ISSUE | _COMPANY | _BANK).items()]

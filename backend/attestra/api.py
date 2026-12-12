@@ -134,9 +134,23 @@ def _fact(v, case):
     return {k: getattr(v, k) for k in ("id", "version_no", "status", "raw", "scale", "source", "page", "row_label",
                                        "column_header", "reason", "actor", "created_at")} | {
         "display": display(Decimal(v.number), f.unit) if v.number is not None else v.raw or "Not applicable",
+        "number": float(v.number) if v.number is not None else None,
+        "confidence": workflow.confidence(case, v),
         "missing_citation": ledger.missing_citation(v), "warning": warning,
         "scanned": bool(e and (e.document_id, v.page) in case.scanned),
         "evidence": {"document_id": e.document_id, "box": json.loads(e.box) if e.box else None} if e else None}
+
+
+def summary(case) -> dict:
+    """What the appraisal list shows about progress."""
+    done = [v for v in case.facts.values() if v.status in {"VERIFIED", "NOT_APPLICABLE"}]
+    return {"settled": len(done), "total": len(expected_slots(case.a.latest_fy)),
+            "blocking": sum(e["blocks"] for e in workflow.exceptions(case)),
+            "passed": sum(c.status == "PASS" for c in case.checks), "checks": len(case.checks),
+            "failed": sum(c.status == "FAIL" for c in case.checks), "version_no": case.version_no}
+
+
+SUMMARISED = 50  # older appraisals are listed without progress, to keep the list quick
 
 
 def view(s, a) -> dict:
@@ -150,12 +164,15 @@ def view(s, a) -> dict:
                    "unit": FIELDS[c].unit, "critical": FIELDS[c].critical,
                    "current": _fact(facts[(c, p)], case) if (c, p) in facts else None}
                   for c, p in expected_slots(a.latest_fy)],
-        "documents": [{k: getattr(d, k) for k in ("id", "filename", "kind", "page_count", "sha256")}
+        "documents": [{k: getattr(d, k) for k in ("id", "filename", "kind", "page_count", "sha256", "actor", "created_at")}
                       | {"as_of": case.infos[d.id].as_of if d.id in case.infos else None,
-                         "internal": d.kind in ledger.INTERNAL_KINDS} for d in case.documents],
+                         "owner": case.metas[d.id].owner if d.id in case.metas else "",
+                         "edition": case.metas[d.id].edition if d.id in case.metas else "",
+                         "confidentiality": ledger.confidentiality(d, case.metas.get(d.id)),
+                         "internal": ledger.confidentiality(d, case.metas.get(d.id)) != "PUBLIC"} for d in case.documents],
         "results": [{"code": r.code, "label": calc.BY_CODE[r.code].label, "note": calc.BY_CODE[r.code].note,
                      "expr": calc.BY_CODE[r.code].expr, "scope": calc.BY_CODE[r.code].scope, "period": r.period,
-                     "case": r.case, "status": r.status, "detail": r.detail, "inputs": r.inputs,
+                     "case": r.case, "status": r.status, "detail": r.detail, "inputs": r.inputs, "value": float(r.value) if r.value is not None else None,
                      "display": display(r.value, calc.BY_CODE[r.code].unit) if r.value is not None else None}
                     for r in case.results.values()],
         "checks": [vars(c) | {"clause": pack["rules"][c.rule_id]["clause"]} for c in case.checks],
@@ -309,7 +326,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.get("/api/meta")
     def meta(_: Anyone):
         return {"scales": list(SCALES), "ratings": RATING_SCALE, "outlooks": OUTLOOKS, "kinds": ledger.KINDS,
-                "dated_kinds": sorted(ledger.DATED_KINDS), "roles": auth.ROLES}
+                "dated_kinds": sorted(ledger.DATED_KINDS),
+                "internal_kinds": sorted(ledger.INTERNAL_KINDS), "levels": ledger.CONFIDENTIALITY, "roles": auth.ROLES}
 
     # Policy versions
 
@@ -338,7 +356,8 @@ def create_app(database_url: str | None = None) -> FastAPI:
             approved = any(d.action == "APPROVED" for d in workflow.decisions(s, a.id))
             if user.role != "VIEWER" or approved:
                 out.append({"id": a.id, "company": a.company, "is_sample": a.is_sample, "latest_fy": a.latest_fy,
-                            "created_at": a.created_at, "state": workflow.load_state(s, a), "approved": approved})
+                            "created_at": a.created_at, "state": workflow.load_state(s, a), "approved": approved}
+                           | (summary(workflow.load(s, a)) if user.role != "VIEWER" and len(out) < SUMMARISED else {}))
         return out
 
     @app.post("/api/appraisals", status_code=201)
@@ -379,8 +398,10 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.post("/api/appraisals/{appraisal_id}/documents", status_code=201)
     def add_document(a: Draft, s: Db, who: Maker, data: Annotated[bytes, Depends(upload)],
                      filename: Annotated[str, Query(min_length=1, max_length=200)], kind: str,
-                     as_of: Annotated[str | None, Query(max_length=40)] = None):
-        ledger.add_document(s, a, who, filename, kind, data, as_of)
+                     as_of: Annotated[str | None, Query(max_length=40)] = None,
+                     owner: Annotated[str, Query(max_length=200)] = "",
+                     edition: Annotated[str, Query(max_length=100)] = "", level: str | None = None):
+        ledger.add_document(s, a, who, filename, kind, data, as_of, owner, edition, level)
         return saved(s, a)
 
     def document(a: Loaded, document_id: str, s: Db):

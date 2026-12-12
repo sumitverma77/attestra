@@ -93,6 +93,15 @@ class DocumentInfo(Base):
     as_of: Mapped[str | None] = mapped_column(String(40))  # when changeable data was taken
 
 
+class DocumentMeta(Base):
+    """Who the file came from, which edition it is, and who may see it."""
+    __tablename__ = "document_meta"
+    document_id: Mapped[str] = mapped_column(ForeignKey("document.id"), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(200))
+    edition: Mapped[str] = mapped_column(String(100))
+    confidentiality: Mapped[str] = mapped_column(String(12))
+
+
 class OcrPage(Base):
     """Words read from a scanned page. Stored once, so a match means the same thing later."""
     __tablename__ = "ocr_page"
@@ -184,7 +193,17 @@ def current(s, appraisal_id) -> dict[tuple[str, str], FactVersion]:
 KINDS = ["RHP", "Anchor letter", "NSE data", "Price band advertisement", "Rating rationale", "Investment Policy",
          "Exposure summary", "Other"]
 INTERNAL_KINDS = {"Investment Policy", "Exposure summary"}  # never sent to an AI service or shown to viewers
+CONFIDENTIALITY = ["PUBLIC", "INTERNAL", "CONFIDENTIAL"]
 DATED_KINDS = {"NSE data", "Exposure summary"}
+
+
+def metas(s, appraisal_id) -> dict[str, DocumentMeta]:
+    return {m.document_id: m for m in s.scalars(select(DocumentMeta).join(Document).where(Document.appraisal_id == appraisal_id))}
+
+
+def confidentiality(doc: Document, meta: DocumentMeta | None) -> str:
+    """Files uploaded before this was recorded are judged by their type."""
+    return meta.confidentiality if meta else "INTERNAL" if doc.kind in INTERNAL_KINDS else "PUBLIC"
 
 
 def documents(s, appraisal_id) -> list[Document]:
@@ -202,7 +221,13 @@ def find_document(s, a, document_id) -> Document:
     return doc
 
 
-def add_document(s, a, actor, filename, kind, data: bytes, as_of: str | None = None) -> Document:
+def add_document(s, a, actor, filename, kind, data: bytes, as_of: str | None = None, owner="", edition="",
+                 level: str | None = None) -> Document:
+    level = level or ("INTERNAL" if kind in INTERNAL_KINDS else "PUBLIC")
+    if level not in CONFIDENTIALITY:
+        raise LedgerError("Unknown confidentiality level.")
+    if level == "PUBLIC" and kind in INTERNAL_KINDS:
+        raise LedgerError(f"An {kind} cannot be public.")
     if kind not in KINDS:
         raise LedgerError(f"Unknown document type '{kind}'.")
     if kind in DATED_KINDS and not as_of:
@@ -225,8 +250,9 @@ def add_document(s, a, actor, filename, kind, data: bytes, as_of: str | None = N
     s.add(doc)
     s.flush()
     record(s, a.id, actor, "DOCUMENT_ADDED", document_id=doc.id, filename=filename, kind=kind, sha256=sha,
-           pages=doc.page_count, as_of=as_of)
+           pages=doc.page_count, as_of=as_of, owner=owner, edition=edition, confidentiality=level)
     s.add(DocumentInfo(document_id=doc.id, as_of=as_of))
+    s.add(DocumentMeta(document_id=doc.id, owner=owner.strip(), edition=edition.strip(), confidentiality=level))
     return doc
 
 

@@ -85,6 +85,7 @@ class Case:
     evidence: dict
     documents: list
     infos: dict
+    metas: dict
     scanned: set
     comments: list
     signoffs: list
@@ -117,7 +118,7 @@ def load(s, a) -> Case:
     return Case(a=a, pack=pack, state=state, version_no=version_no, decisions=made, facts=facts, values=values,
                 conflicts=found, results=results, checks=checks, head=policy.headline(checks, pack),
                 notes=note.current(s, a.id), evidence=ledger.evidence(s, a.id), documents=ledger.documents(s, a.id),
-                infos=ledger.infos(s, a.id), scanned=ledger.scanned(s, a.id),
+                infos=ledger.infos(s, a.id), metas=ledger.metas(s, a.id), scanned=ledger.scanned(s, a.id),
                 comments=_rows(s, Comment, a.id, Comment.created_at),
                 signoffs=_rows(s, Signoff, a.id, Signoff.created_at), events=ledger.audit_events(s, a.id))
 
@@ -125,6 +126,20 @@ def load(s, a) -> Case:
 def require_draft(s, a):
     if load_state(s, a) != "DRAFT":
         raise LedgerError("This version is with the checker or approved, so it cannot be changed.")
+
+
+def confidence(case: Case, v) -> list[dict] | None:
+    """Checks on how well a value is tied to its source. The score is the share that pass, nothing is estimated."""
+    if v.code == PROPOSAL or v.status == "NOT_APPLICABLE":
+        return None
+    e = case.evidence.get(v.id)
+    found = [("Source file attached", bool(e)), ("Value matches the page", bool(e and e.box)),
+             ("Read from text, not a scan", bool(e and e.box and (e.document_id, v.page) not in case.scanned)),
+             ("Row label recorded", bool(v.row_label))]
+    if FIELDS[v.code].yearly:
+        found.append(("Column is for the right year",
+                      bool(v.column_header) and not pages.header_warning(v.column_header, v.period)))
+    return [{"text": t, "ok": ok} for t, ok in found]
 
 
 def _stale(case, at: datetime):

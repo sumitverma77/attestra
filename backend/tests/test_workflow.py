@@ -318,3 +318,29 @@ def test_internal_documents_never_reach_the_ai(client, ready, monkeypatch):
     doc = next(d for d in v["documents"] if d["kind"] == "Investment Policy")
     r = client.post(f"/api/appraisals/{v['id']}/documents/{doc['id']}/extract")
     assert r.status_code == 422 and "not sent" in r.text
+
+
+def test_document_details_and_confidence_are_recorded(client):
+    from test_pages import TABLE, make
+    v = view(client.post("/api/appraisals", json={"company": "X", "latest_fy": 2026}))
+    url = f"/api/appraisals/{v['id']}/documents"
+    post = lambda n, **q: client.post(url, params={"filename": "a.pdf", **q}, content=make(TABLE + [(50, 400, f"copy {n}")]),
+                                      headers={"Content-Type": "application/pdf"})
+    assert post(1, kind="Investment Policy", level="PUBLIC").status_code == 422, "internal papers cannot be public"
+    assert post(2, kind="RHP", level="SECRET").status_code == 422
+    d = view(post(3, kind="RHP", owner="Lead manager", edition="8 October 2026"))["documents"][0]
+    assert (d["owner"], d["edition"], d["confidentiality"], d["internal"]) == ("Lead manager", "8 October 2026", "PUBLIC", False)
+    d = view(post(4, kind="Other", level="CONFIDENTIAL"))["documents"][1]
+    assert d["internal"]
+    assert client.post(f"{url}/{d['id']}/extract").status_code == 422, "confidential files never reach the AI service"
+
+
+def test_confidence_counts_source_checks(client):
+    v = view(client.post("/api/sample"))
+    f = next(f for f in v["facts"] if f["code"] == "FIN.PAT" and f["period"] == "FY2026")
+    assert len(f["current"]["confidence"]) == 5 and all(c["ok"] for c in f["current"]["confidence"])
+    typed = view(client.post(f"/api/appraisals/{v['id']}/facts", json={
+        "code": "FIN.PAT", "period": "FY2026", "raw": "1", "scale": "CRORE", "source": "Typed", "page": 1, "row_label": "PAT",
+        "column_header": "FY2025", "reason": "Test", "base_version": f["current"]["version_no"]}))
+    f = next(f for f in typed["facts"] if f["code"] == "FIN.PAT" and f["period"] == "FY2026")
+    assert [c["ok"] for c in f["current"]["confidence"]] == [False, False, False, True, False]

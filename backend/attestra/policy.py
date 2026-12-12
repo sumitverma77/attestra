@@ -25,10 +25,15 @@ class Check:
     headroom: str = ""
     trace: str = ""
     blocking: list[str] = field(default_factory=list)
+    used: float | None = None  # share of an upper limit taken up, for limits only
 
 
 def _why(code, period, v):
     return describe(code, period, v.reason)
+
+
+def _share(amount, limit):
+    return float(amount / limit) if limit else None
 
 
 def _by_case(rule_id, code, results, test, threshold, unit, sign):
@@ -44,6 +49,8 @@ def _by_case(rule_id, code, results, test, threshold, unit, sign):
         room.append(sign * (r.value - threshold))
     c = Check(rule_id, "", "; ".join(actual), blocking=blocking)
     c.headroom = display(min(room), unit) if room and not blocking else ""
+    if sign < 0 and room and not blocking:
+        c.used = _share(threshold - min(room), threshold)
     c.status = ("BLOCKED" if blocking else "PASS" if all(outcomes) else "FAIL" if not any(outcomes) else "CONDITIONAL")
     c.trace = {"BLOCKED": "Inputs are not settled.", "PASS": "Meets the threshold across the price band.",
                "FAIL": "Breaches the threshold across the price band.",
@@ -116,7 +123,7 @@ def _exposure(rule_id, values, codes, limit):
     else:
         c.status, c.trace = "PASS", "Existing exposure plus the proposed amount is within the limit."
     if limit is not None and not c.blocking:
-        c.headroom = display(limit - max(totals), "INR")
+        c.headroom, c.used = display(limit - max(totals), "INR"), _share(max(totals), limit)
     return c
 
 

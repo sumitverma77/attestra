@@ -100,7 +100,7 @@ def _lines(words) -> str:
 
 def gather(s, a, doc) -> list[str]:
     """Pick the likely pages for each group of fields by keyword, and write the requests."""
-    if doc.kind in ledger.INTERNAL_KINDS:
+    if ledger.confidentiality(doc, s.get(ledger.DocumentMeta, doc.id)) != "PUBLIC":
         raise LedgerError("Internal documents are not sent to an AI service.")
     texts = {n: ledger.page_words(s, doc, n) for n in range(1, doc.page_count + 1)}
     texts = {n: w for n, w in texts.items() if w}
