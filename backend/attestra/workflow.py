@@ -8,7 +8,7 @@ from sqlalchemy import ForeignKey, Integer, LargeBinary, String, Text, UniqueCon
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from . import calc, conflicts, ledger, note, packs, pages, policy, templates, working
-from .fields import FIELDS, PROPOSAL, describe, expected_slots
+from .fields import FIELDS, PROPOSAL, ZERO_IF_NONE, describe, expected_slots
 from .ledger import Base, LedgerError, new_id, now
 
 FRESH_DAYS = {"NSE data": 1}  # a working default until the policy extract confirms it
@@ -170,8 +170,8 @@ def exceptions(case: Case) -> list[dict]:
                 describe(code, period, "MISSING" if v is None else "REJECTED"), f.critical, subject)
             continue
         if v.status == "NOT_APPLICABLE":
-            add("NOT_APPLICABLE", "MAJOR" if f.critical else "MINOR", f"{describe(code, period, v.status)}. {v.reason}",
-                subject=subject)
+            add("NOT_APPLICABLE", "MAJOR" if f.critical else "MINOR", f"{describe(code, period, v.status)}. {v.reason}"
+                + (". Counted as zero" if code in ZERO_IF_NONE else ""), subject=subject)
             continue
         if v.status == "PROPOSED":
             add("UNVERIFIED", "CRITICAL", describe(code, period, "UNVERIFIED"), True, subject)
@@ -237,6 +237,9 @@ def to_sign(s, case: Case) -> list[dict]:
     if amount:
         items.append((f"AMOUNT:{amount.id}", f"Proposed application amount {amount.raw} {amount.scale.lower()}. "
                                              f"Reason: {amount.reason}", False))
+    for (code, _), v in case.facts.items():
+        if code in ZERO_IF_NONE and v.status == "NOT_APPLICABLE":
+            items.append((f"ZERO:{v.id}", f"{FIELDS[code].label} counted as zero. Reason: {v.reason}", False))
     settled = set()
     for c in case.conflicts:
         if c.resolution and c.resolution.kind == "MATERIAL":

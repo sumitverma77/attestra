@@ -344,3 +344,16 @@ def test_confidence_counts_source_checks(client):
         "column_header": "FY2025", "reason": "Test", "base_version": f["current"]["version_no"]}))
     f = next(f for f in typed["facts"] if f["code"] == "FIN.PAT" and f["period"] == "FY2026")
     assert [c["ok"] for c in f["current"]["confidence"]] == [False, False, False, True, False]
+
+
+def test_offer_for_sale_only_counts_the_fresh_issue_as_zero(people, client, ready):
+    f = fact(ready, "ISSUE.FRESH_AMOUNT", "-")
+    v = view(client.post(f"/api/appraisals/{ready['id']}/facts/not-applicable", json={
+        "code": "ISSUE.FRESH_AMOUNT", "period": "-", "base_version": f["version_no"], "reason": "Offer for sale only"}))
+    got = {(r["code"], r["case"]): r["display"] for r in v["results"]}
+    assert got["POST_ISSUE_SHARES", "UPPER"] == "5,00,00,000" and got["POST_ISSUE_MCAP", "UPPER"] == "₹2,500.00 cr"
+    assert not any(c["status"] == "BLOCKED" for c in v["checks"])
+    v = act(client, v, "submit")
+    assert any("counted as zero" in i["text"] for i in v["review"]["to_sign"]), "a checker must confirm it"
+    r = act(people("checker"), v, "approve", ok=False, content_hash=v["review"]["content_hash"])
+    assert r.status_code == 422

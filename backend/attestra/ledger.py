@@ -12,7 +12,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, deferred, mapped_co
 
 from . import pages
 from .calc import Value
-from .fields import FIELDS, OUTLOOKS, PROPOSAL, RATING_SCALE, expected_slots
+from .fields import FIELDS, OUTLOOKS, PROPOSAL, RATING_SCALE, ZERO_IF_NONE, expected_slots
 from .numbers import normalise
 
 
@@ -409,6 +409,8 @@ def eligible(facts: dict[tuple[str, str], FactVersion]) -> dict[tuple[str, str],
     for slot, v in facts.items():
         if v.status == "VERIFIED":
             out[slot] = Value(Decimal(v.number) if v.number is not None else None, v.raw, v.id)
+        elif v.status == "NOT_APPLICABLE" and v.code in ZERO_IF_NONE:
+            out[slot] = Value(Decimal(0), "0", v.id)
         else:
             out[slot] = Value(version_id=v.id, reason="UNVERIFIED" if v.status == "PROPOSED" else v.status)
     return out

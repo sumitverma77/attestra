@@ -21,6 +21,7 @@ class Field:
         return self.unit in {"INR", "INR_PER_SHARE", "SHARES", "X"}
 
 
+ZERO_IF_NONE = {"ISSUE.FRESH_AMOUNT"}  # an offer for sale only has no fresh issue, so "not applicable" means zero
 PROPOSAL = "PROP.APPLICATION_AMOUNT"
 INTERNAL = {"Exposure", "Proposal"}  # sections built from the bank's own data
 

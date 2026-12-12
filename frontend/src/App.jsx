@@ -310,6 +310,7 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
       <summary>Does not apply</summary>
       <form onSubmit={(e) => { e.preventDefault(); post("/facts/not-applicable", { code: f.code, period: f.period, base_version: c?.version_no ?? 0, reason: why }); }}>
         <label>Why this does not apply<input value={why} onChange={(e) => setWhy(e.target.value)} required maxLength="2000" /></label>
+        {f.code === "ISSUE.FRESH_AMOUNT" && <p className="muted">Use this when the whole issue is an offer for sale. It is then counted as zero, and the checker confirms it.</p>}
         <button disabled={busy}>Mark as not applicable</button>
       </form>
     </details>}
