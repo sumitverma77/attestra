@@ -10,6 +10,8 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 - **Evidence ledger:** values are stored as printed, with source, page, row and column. Every change is a new version.
 - **Documents:** upload a PDF, search it, and click a number to capture its value, row, column and scale. The server confirms the value is really at that place.
 - **Scanned pages:** read on this machine (OCR) and always flagged for a check by eye.
+- **Overview:** shows what is done, what is left and who does the next step. Facts can be checked one after another, each beside its page.
+- **Find facts in tables:** reads known rows from financial tables on this machine, without AI. It skips standalone statements and part-year columns, and reports pages that show a different value. A person must verify every suggestion.
 - **AI suggestions (optional):** the AI points at a place on a page, and code reads the value from that place. A person must verify every suggestion. Documents marked Investment Policy or Exposure summary are never sent.
 - **Conflicts:** record a second source for a fact. Equal values are linked, rounding differences need a confirmation, and anything that matters blocks the dependent checks until someone decides and says why.
 - **Calculations:** growth, margins, returns, valuation and anchor allocation, in exact decimal arithmetic.
@@ -26,7 +28,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 - NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
 - Serve it over HTTPS if other people connect to it. An admin can reset passwords. There is no single sign-on yet.
 - The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
-- AI suggestions have been tested with a stand-in service, not measured on real prospectuses.
+- AI suggestions have been tested with a stand-in service, and the table reader with made-up pages. Neither has been measured on real prospectuses.
 
 ## Limits of page reading
 
@@ -47,7 +49,7 @@ npm --prefix frontend run build
 uvicorn --factory attestra.api:create_app
 ```
 
-Open http://127.0.0.1:8000. The first visit sets up the administrator account. Tick the test accounts box to try every role.
+Open http://127.0.0.1:8000. The first visit sets up the administrator account. Tick the test accounts box to try every role, or add them later under **People**.
 
 ### Try the whole flow
 

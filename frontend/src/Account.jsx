@@ -28,9 +28,15 @@ export function Users({ user, roles, run, busy }) {
     const f = fields(e), form = e.target;
     run(async () => { setList(await api("/users", f)); form.reset(); });
   };
+  const tests = ["maker", "checker", "compliance1", "compliance2", "viewer"].filter((n) => !list.some((u) => u.name === n));
   return <div className="home">
     <section>
       <h1>People</h1>
+      {list.length > 0 && tests.length > 0 && <form className="panel" onSubmit={(e) => { const f = fields(e); run(async () => setList(await api("/users/test-accounts", f))); }}>
+        <h2>Trying the app out?</h2>
+        <p className="muted">Add test accounts with one password: {tests.join(", ")}. Do not do this for real use.</p>
+        <div className="row"><input name="password" type="password" aria-label="Password for the test accounts" placeholder="Password, at least 8 characters" required minLength="8" maxLength="200" autoComplete="new-password" />
+          <button className="primary" disabled={busy}>Add test accounts</button></div></form>}
       <table><thead><tr><th>User name</th><th>Role</th><th>New password</th></tr></thead>
         <tbody>{list.map((u) => <tr key={u.name}><td>{u.name}</td><td>{words(u.role)}</td><td>{u.name !== user.name &&
           <form className="row" onSubmit={(e) => { const f = fields(e), form = e.target; run(async () => { setList(await api(`/users/${u.name}/password`, f)); form.reset(); setReset(u.name); }); }}>

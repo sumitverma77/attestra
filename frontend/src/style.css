@@ -86,6 +86,9 @@ i.E { --c: var(--blue); } i.C { --c: #4fd1b5; } i.AI { --c: #d6b4fe; }
 .cap { text-transform: capitalize; } td button { text-align: left; }
 .list .button { display: block; }
 .home td form { background: none; border: 0; padding: 0; margin: 0; } .home td { vertical-align: middle; }
+.next { margin-bottom: 1rem; border-color: var(--cyan); } .next h2 { margin: .2rem 0; }
+.steps { list-style: none; padding: 0; margin: 0; } .steps li { display: flex; gap: .8rem; align-items: center; border-bottom: 1px solid var(--line); padding: .35rem 0; }
+.steps button { flex: 1; text-align: left; background: none; border-color: transparent; } .steps .done > :first-child { color: var(--green); } .steps .done button { color: var(--muted); }
 @media (max-width: 900px) {
   .reading aside { order: 1; } .paper { height: 60vh; } .toolbar form { margin-left: 0; }
   .split, .home { grid-template-columns: minmax(0, 1fr); }
@@ -93,3 +96,4 @@ i.E { --c: var(--blue); } i.C { --c: #4fd1b5; } i.AI { --c: #d6b4fe; }
   header { flex-wrap: wrap; } main { padding: 1rem; }
   section { overflow-x: auto; } .sides { grid-template-columns: 1fr; }
 }
+.split.overview > aside { order: 0; }

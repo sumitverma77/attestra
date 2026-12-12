@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 import anthropic
 from pydantic import BaseModel
 
-from . import conflicts, ledger, note, pages
-from .fields import FIELDS, INTERNAL, OUTLOOKS, RATING_SCALE, years
+from . import ledger, note
+from .fields import FIELDS, INTERNAL, years
 from .ledger import LedgerError
-from .numbers import NumberError
+from .suggest import Found
 
 DEFAULT_MODEL = "claude-opus-5-5"
 PAGES_PER_GROUP = 8
@@ -31,14 +31,6 @@ GROUPS = {  # sections to look for, and the phrases that mark their pages
 
 class AiError(LedgerError):
     """The AI service could not be used."""
-
-
-class Found(BaseModel):
-    code: str
-    period: str
-    page: int
-    word: int | None
-    quote: str | None
 
 
 class Findings(BaseModel):
@@ -138,77 +130,6 @@ def search(requests: list[str]) -> list[Found]:
     with ThreadPoolExecutor(3) as pool:
         answers = list(pool.map(lambda r: ask(EXTRACT, r, Findings), requests))
     return [item for a in answers for item in a.items]
-
-
-def _find_quote(words, quote):
-    wanted = quote.lower().split()
-    have = [w.text.lower() for w in words]
-    for i in range(len(have) - len(wanted) + 1):
-        if wanted and have[i:i + len(wanted)] == wanted:
-            return pages.bounds(words[i:i + len(wanted)])
-    raise LedgerError("the quoted words are not on the page")
-
-
-def _read(s, doc, item: Found, allowed) -> dict:
-    """Turn a pointer into a value by reading the page. Raises with the reason when it does not hold up."""
-    f = FIELDS.get(item.code)
-    if not f or f.section in INTERNAL or (item.code, item.period) not in allowed:
-        raise LedgerError("not a requested field")
-    words = ledger.page_words(s, doc, item.page)
-    if not f.numeric:
-        box = _find_quote(words, item.quote or "")
-        raw, got = " ".join((item.quote or "").split())[:200], pages.pick(words, box)
-        if f.unit in {"RATING", "OUTLOOK"}:
-            options = sorted(RATING_SCALE if f.unit == "RATING" else OUTLOOKS, key=len, reverse=True)
-            raw = next((o for o in options if pages.matches(words, box, o, f.unit)[0]), "")
-        scale, box = "UNITS", [round(v, 5) for v in box]
-        # a quoted box can cut through a word's edge when rounded, so widen it slightly
-        box = [max(box[0] - 1e-4, 0), max(box[1] - 1e-4, 0), min(box[2] + 1e-4, 1), min(box[3] + 1e-4, 1)]
-    else:
-        if item.word is None or not 0 <= item.word < len(words):
-            raise LedgerError("no such place on the page")
-        got = pages.pick(words, list(words[item.word][:4]))
-        raw, box = got["raw"], got["box"]
-        scale = got["scale"] if f.unit == "INR" else "UNITS"
-        if scale is None:
-            raise LedgerError("the page does not state one clear scale")
-        if f.yearly and got["column_header"] and (w := pages.header_warning(got["column_header"], item.period)):
-            raise LedgerError(w)
-    return {"code": item.code, "period": item.period, "raw": raw, "scale": scale, "page": item.page, "box": box,
-            "row_label": got["row_label"] or ("" if f.numeric else f.label),
-            "column_header": got["column_header"] if f.yearly else "", "document_id": doc.id}
-
-
-def store(s, a, actor, doc, items: list[Found]) -> dict:
-    """Add each suggestion as an unverified fact, or as a second source when the fact already has a value."""
-    who = f"AI ({model()})"
-    allowed = set(ledger.expected_slots(a.latest_fy))
-    summary = {"added": 0, "second_source": 0, "same": 0, "skipped": []}
-    seen = set()
-    for item in items:
-        slot = (item.code, item.period)
-        if slot in seen:
-            continue
-        seen.add(slot)
-        try:
-            data = _read(s, doc, item, allowed)
-            fact, e = ledger.current(s, a.id).get(slot), None
-            if fact:
-                e = s.get(ledger.Evidence, fact.id)
-            if fact is None or fact.status in {"REJECTED", "NOT_APPLICABLE"}:
-                ledger.propose(s, a, who, base_version=fact.version_no if fact else 0,
-                               reason=f"Suggested by AI, requested by {actor}", **data)
-                summary["added"] += 1
-            elif e and e.document_id == doc.id:
-                summary["same"] += 1  # already filled from this document; a person has the last word
-            else:
-                conflicts.add(s, a, who, **data)
-                summary["second_source"] += 1
-        except (LedgerError, pages.PageError, NumberError) as err:
-            label = FIELDS[item.code].label if item.code in FIELDS else item.code
-            summary["skipped"].append(f"{label} {'' if item.period == '-' else item.period}".strip() + f": {err}")
-    ledger.record(s, a.id, actor, "AI_EXTRACTION", model=model(), document_sha256=doc.sha256, **summary)
-    return summary
 
 
 DRAFT = """You draft one section of an internal bank note about an IPO. An analyst edits and checks your text.

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ai, auth, calc, conflicts, ledger, note, packs, pages, sample, scenario, workflow
+from . import ai, auth, calc, conflicts, finder, ledger, note, packs, pages, sample, scenario, suggest, workflow
 from .fields import FIELDS, OUTLOOKS, RATING_SCALE, expected_slots, years
 from .numbers import SCALES, NumberError, display
 
@@ -286,6 +286,12 @@ def create_app(database_url: str | None = None) -> FastAPI:
         s.commit()
         return users(s, who)
 
+    @app.post("/api/users/test-accounts", status_code=201)
+    def add_test_accounts(body: NewPassword, s: Db, who: Admin):
+        auth.add_test_accounts(s, body.password)
+        s.commit()
+        return users(s, who)
+
     @app.post("/api/password")
     def change_password(body: ChangePassword, s: Db, user: Anyone, request: Request):
         auth.sign_in(s, user.name, body.current)  # refuses, and counts, a wrong current password
@@ -411,8 +417,14 @@ def create_app(database_url: str | None = None) -> FastAPI:
         s.commit()  # nothing stays open while the AI service works
         found = ai.search(requests)
         workflow.require_draft(s, a)
-        summary = ai.store(s, a, who, doc, found)
+        summary = suggest.store(s, a, who, doc, found, f"AI ({ai.model()})")
         return {"summary": summary, "appraisal": saved(s, a)}
+
+    @app.post(DOC + "/find")
+    def find_in_tables(a: Draft, doc: Doc, s: Db, who: Maker):
+        found, notes = finder.find(s, a, doc)
+        summary = suggest.store(s, a, who, doc, found, finder.NAME, internal=doc.kind == "Exposure summary")
+        return {"summary": summary | {"skipped": summary["skipped"] + notes}, "appraisal": saved(s, a)}
 
     # Facts and conflicts
 

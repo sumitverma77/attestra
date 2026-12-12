@@ -75,10 +75,18 @@ def setup(s, name: str, password: str, test_accounts: bool) -> User:
     if not needs_setup(s):
         raise LedgerError("Accounts are already set up.")
     admin = add_user(s, name, "ADMIN", password)
-    for other, role in (TEST_ACCOUNTS.items() if test_accounts else ()):
-        if other != admin.name:
-            add_user(s, other, role, password)
+    if test_accounts:
+        add_test_accounts(s, password)
     return admin
+
+
+def add_test_accounts(s, password: str):
+    """Add the ones that do not exist yet. Existing people keep their role and password."""
+    missing = [n for n in TEST_ACCOUNTS if not s.get(User, n)]
+    if not missing:
+        raise LedgerError("The test accounts already exist.")
+    for name in missing:
+        add_user(s, name, TEST_ACCOUNTS[name], password)
 
 
 def _digest(token: str) -> str:

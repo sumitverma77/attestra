@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Password, PolicyPack, SignIn, Users } from "./Account.jsx";
 import { api } from "./api.js";
+import Overview from "./Overview.jsx";
 import { Pill, when, words } from "./ui.jsx";
 import Viewer from "./Viewer.jsx";
 import { Note, OpenItems, Review, Scenario } from "./Work.jsx";
 
-const TABS = ["Facts", "Documents", "Financials", "Policy checks", "Open items", "IC Note", "Scenario", "Review", "Audit trail"];
+const TABS = ["Overview", "Facts", "Documents", "Financials", "Policy checks", "Open items", "IC Note", "Scenario", "Review", "Audit trail"];
 const PROPOSAL = "PROP.APPLICATION_AMOUNT";
 
 export default function App() {
@@ -47,11 +48,24 @@ export default function App() {
   const choose = (key) => { setSlot(key); setAt(null); setPick(null); setPicking(false); };
   const upload = (file, kind, as_of) => run(async () => setData(
     await api(`${base}/documents?${new URLSearchParams({ filename: file.name, kind, ...(as_of && { as_of }) })}`, file)));
-  const extract = (d) => run(async () => {
+  const extract = (d, how) => run(async () => {
     setFound(null);
-    const r = await api(`${base}/documents/${d.id}/extract`, {});
+    const r = await api(`${base}/documents/${d.id}/${how}`, {});
     setData(r.appraisal);
     setFound({ filename: d.filename, ...r.summary });
+  });
+  const waiting = (from) => from.facts.filter((f) => f.current?.status === "PROPOSED");
+  const review = (from, after) => { // open the next fact to verify, beside its page
+    const list = waiting(from), start = from.facts.findIndex((f) => `${f.code} ${f.period}` === after);
+    const f = list.find((x) => from.facts.indexOf(x) > start) ?? list[0];
+    setTab("Facts");
+    choose(f ? `${f.code} ${f.period}` : null);
+    if (f?.current.evidence) setAt({ document_id: f.current.evidence.document_id, page: f.current.page });
+  };
+  const verifyNext = (id) => run(async () => {
+    const fresh = await api(`${base}/facts/${id}/decision`, { verified: true });
+    setData(fresh);
+    review(fresh, slot);
   });
   const pickBox = (box) => run(async () => setPick({
     ...at, ...(await api(`${base}/documents/${at.document_id}/pages/${at.page}/pick`, { box })) }));
@@ -68,7 +82,7 @@ export default function App() {
 
   const editable = user.role === "MAKER" && data?.state === "DRAFT";
   const selected = data?.facts.find((f) => `${f.code} ${f.period}` === slot);
-  const show = (code, period) => { setTab(TABS[0]); choose(`${code} ${period}`); };
+  const show = (code, period) => { setTab("Facts"); choose(`${code} ${period}`); };
   const openPage = (to) => { setTab("Documents"); choose(null); setAt(to); };
   const here = (e) => e?.document_id === at?.document_id && e?.page === at?.page ? e.box : null;
   const stored = selected?.current && { ...selected.current.evidence, page: selected.current.page };
@@ -96,8 +110,9 @@ export default function App() {
           : <Home list={list} user={user} open={open} busy={busy} /> : <>
         <nav>{TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined}
           onClick={() => { setTab(t); setError(""); choose(null); }}>{t}{count[t] > 0 && <span className="count">{count[t]}</span>}</button>)}</nav>
-        {tab === "Facts" && <Facts data={data} slot={slot} setSlot={choose} viewer={viewer}>
-          {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta} editable={editable}
+        {tab === "Overview" && <Overview data={data} user={user} go={(t) => t === "Policy rules" ? go(t) : (choose(null), setTab(t))} />}
+        {tab === "Facts" && <Facts data={data} slot={slot} setSlot={choose} viewer={viewer} review={editable && waiting(data).length > 0 ? () => review(data, null) : null}>
+          {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta} editable={editable} verifyNext={waiting(data).length > 1 ? verifyNext : null}
             documents={data.documents} pick={pick} openAt={(to, choosing) => { setAt(to); setPicking(choosing); setPick(null); }} post={post} busy={busy} />
             : <p className="muted">Select a fact to see its source, change it or verify it.</p>}
         </Facts>}
@@ -125,7 +140,8 @@ function Home({ list, user, open, busy }) {
   return <div className={maker ? "home" : ""}>
     <section>
       <h1>{viewer ? "Approved notes" : "Appraisals"}</h1>
-      {list.length === 0 && <p className="muted">{maker ? "None yet. Open the sample to see how it works, or start a new one." : "None yet."}</p>}
+      {user.role === "ADMIN" && <p className="panel">An administrator manages people but cannot create or approve appraisals. Open <b>People</b> to add a maker, a checker and two compliance officers.</p>}
+      {list.length === 0 && <p className="muted">{maker ? "None yet. Open the sample to see how it works, or start a new one." : "None yet. A person with the maker role creates appraisals."}</p>}
       <ul className="list">{list.map((a) => <li key={a.id}>{viewer
         ? <a className="button" href={`/api/appraisals/${a.id}/files/IC_Note.docx`}><b>{a.company}</b><span>Download the approved IC Note</span></a>
         : <button onClick={() => open(`/appraisals/${a.id}`)}><b>{a.company} <Pill s={a.state} /></b>
@@ -141,7 +157,7 @@ function Home({ list, user, open, busy }) {
   </div>;
 }
 
-function Facts({ data, slot, setSlot, viewer, children }) {
+function Facts({ data, slot, setSlot, viewer, review, children }) {
   const sections = [...new Set(data.facts.map((f) => f.section))];
   const done = data.facts.filter((f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status)).length;
   const cell = (f) => {
@@ -153,6 +169,7 @@ function Facts({ data, slot, setSlot, viewer, children }) {
   return <div className={viewer ? "split reading" : "split"}>
     {viewer || <section>
       <p className="muted">{done} of {data.facts.length} facts settled. Only verified facts reach calculations and policy checks.</p>
+      {review && <p><button className="primary" onClick={review}>Check facts one by one</button></p>}
       <p className="legend"><i className="VERIFIED" />Verified <i className="PROPOSED" />Needs verification <i className="REJECTED" />Rejected <i className="MISSING" />Missing</p>
       {sections.map((s) => {
         const rows = Object.groupBy(data.facts.filter((f) => f.section === s), (f) => f.code);
@@ -170,7 +187,7 @@ function Facts({ data, slot, setSlot, viewer, children }) {
 
 const EMPTY = { raw: "", scale: "", source: "", page: "", row_label: "", column_header: "", document_id: null, box: null };
 
-function Editor({ f, meta, editable, documents, pick, openAt, post, busy }) {
+function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, busy }) {
   const c = f.current;
   const proposal = f.code === PROPOSAL;
   const amount = f.unit === "INR";
@@ -225,7 +242,7 @@ function Editor({ f, meta, editable, documents, pick, openAt, post, busy }) {
       {c.evidence && <button onClick={() => openAt({ document_id: c.evidence.document_id, page: c.page }, false)}>Show on page</button>}
       {editable && c.status === "PROPOSED" && <div className="decide">
         {c.missing_citation.length > 0 && <p className="error">Add before verifying: {c.missing_citation.join(", ")}.</p>}
-        <button className="primary" disabled={busy || c.missing_citation.length > 0} onClick={() => decide(true)}>Verify</button>
+        <button className="primary" disabled={busy || c.missing_citation.length > 0} onClick={() => verifyNext ? verifyNext(c.id) : decide(true)}>{verifyNext ? "Verify and open next" : "Verify"}</button>
         <label>Reason, if rejecting<input value={rejection} onChange={(e) => setRejection(e.target.value)} /></label>
         <button disabled={busy || !rejection.trim()} onClick={() => decide(false)}>Reject</button>
       </div>}
@@ -275,14 +292,15 @@ function Documents({ data, meta, upload, extract, found, openAt, editable, busy 
   };
   return <div className="home">
     <section>
-      <table><thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th>SHA-256</th>{editable && <th>AI</th>}</tr></thead>
+      <table><thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th>SHA-256</th>{editable && <th>Find facts</th>}</tr></thead>
         <tbody>{data.documents.map((d) => <tr key={d.id}><td><button onClick={() => openAt({ document_id: d.id, page: 1 })}>{d.filename}</button></td>
           <td>{d.kind}{d.as_of && <small>Taken {when(d.as_of)}</small>}</td><td className="num">{d.page_count}</td><td><code title={d.sha256}>{d.sha256.slice(0, 12)}</code></td>
-          {editable && <td>{d.internal ? <span className="muted">Internal, never sent</span> : <button disabled={busy} onClick={() => extract(d)}>Find facts</button>}</td>}</tr>)}</tbody></table>
+          {editable && <td><div className="row"><button className="primary" disabled={busy} onClick={() => extract(d, "find")}>{busy ? "Working" : "In tables"}</button>
+            {!d.internal && <button disabled={busy} onClick={() => extract(d, "extract")}>With AI</button>}</div></td>}</tr>)}</tbody></table>
       {data.documents.length === 0 && <p className="muted">No documents yet.</p>}
-      {editable && data.documents.length > 0 && <p className="muted">"Find facts" sends text from the likely pages to the Claude AI service. Use it for public documents only. Every suggestion still needs a person to verify it.</p>}
+      {editable && data.documents.length > 0 && <p className="muted">"In tables" reads the document on this machine and looks for known row labels. A long prospectus can take a minute. "With AI" needs an API key and sends text from the likely pages to the Claude AI service, so it is for public documents only. Either way, a person must verify every suggestion.</p>}
       {found && <div className="panel" role="status"><b>{found.filename}</b>: {found.added} added for verification, {found.second_source} recorded as a second source, {found.same} already present.
-        {found.skipped.length > 0 && <details><summary>{found.skipped.length} suggestions refused</summary><ul>{found.skipped.map((x) => <li key={x}>{x}</li>)}</ul></details>}</div>}
+        {found.skipped.length > 0 && <details><summary>{found.skipped.length} left out, with reasons</summary><ul>{found.skipped.map((x) => <li key={x}>{x}</li>)}</ul></details>}</div>}
     </section>
     {editable && <form onSubmit={send}>
       <h2>Upload a PDF</h2>
