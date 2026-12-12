@@ -181,7 +181,7 @@ def exceptions(case: Case) -> list[dict]:
             add("LOW_CONFIDENCE", "MAJOR", f"{name}: the value was typed and not matched on its page", subject=subject)
         elif e and (e.document_id, v.page) in case.scanned:
             add("LOW_CONFIDENCE", "MAJOR", f"{name}: matched on text read from a scan", subject=subject)
-        warning = pages.header_warning(v.column_header, period) if f.yearly and v.column_header else None
+        warning = (pages.header_warning(v.column_header, period) or pages.basis_warning(v.column_header)) if f.yearly and v.column_header else None
         if warning:
             add("PERIOD", "MAJOR", f"{name}: {warning}", subject=subject)
     for c in case.conflicts:

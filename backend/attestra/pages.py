@@ -22,6 +22,7 @@ _VALUE = re.compile(r"^[(\-−–]*(?:₹|`|Rs\.?)?[\d,]*\d(?:\.\d+)?%?\)?$|^[-�
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
 _YEAR_RANGE = re.compile(r"(?<!\d)((?:19|20)\d\d)\s*[-–/]\s*(\d\d)(?!\d)")
 _SHORT_FY = re.compile(r"\bFY\s*'?(\d\d)(?!\d)", re.I)
+_DATE = re.compile(r"(?<!\d)\d{1,2}[-/ ][A-Z][a-z]{2}[-/ ]'?(\d\d)(?!\d)")  # 31-Mar-26
 _SCALE = re.compile(r"(?:\bin\s+(?:₹|`|Rs\.?|INR|Rupees|Indian Rupees)?|₹|`|\bRs\.?|\bINR)\s*(lakhs?|lacs?|millions?|mn|crores?)\b", re.I)
 _HEADER_LINE = re.compile(r"\b(?:ended|ending|as (?:at|of|on)|for the|fiscals?|financial|period|years?|march)\b", re.I)
 _MONTH = re.compile(r"\b(Jan|Feb|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bmonths?\b|\bquarter\b", re.I)
@@ -163,25 +164,74 @@ def _with_brackets(words, chosen: list[Word]) -> list[Word]:
     return row[i:j + 1]
 
 
+def _has_year(text: str) -> bool:
+    return bool(_YEAR.search(text) or _SHORT_FY.search(text) or _DATE.search(text))
+
+
 def _header(words, chosen) -> str:
     """The nearest text above that names a year and sits over the same column."""
     x0, y0, x1, y1 = bounds(chosen)
     above = [w for w in words if w.y1 <= y0 and w.x1 > x0 - (x1 - x0) and w.x0 < x1 + (x1 - x0)
-             and (_YEAR.search(w.text) or _SHORT_FY.search(w.text))]
+             and _has_year(w.text)]
     if not above:
         return ""
     nearest = max(w.mid[1] for w in above)
     level = [w for w in above if nearest - w.mid[1] < (w.y1 - w.y0) / 2]
     centre = (x0 + x1) / 2
     anchor = min(level, key=lambda w: abs(w.mid[0] - centre))
+    # with one heading per value, the order decides: a heading can sit far from a right-aligned number,
+    # and the years can be printed on different lines
+    heads = sorted((w for w in words if _has_year(w.text) and w.x0 > 0.3 and w.y1 <= y0
+                    and abs(w.mid[1] - anchor.mid[1]) < (anchor.y1 - anchor.y0) * 1.2), key=lambda w: w.x0)
+    values = [w for w in _row(words, chosen[0]) if w.x0 > 0.3 and _VALUE.match(w.text)]
+    place = next((k for k, w in enumerate(values) if w in chosen), None)
+    if place is not None and len(heads) == len(values) > 1:
+        anchor = heads[place]
     row = _row(words, anchor)
     i = j = row.index(anchor)
     gap = (anchor.y1 - anchor.y0) * 0.8
-    while i > 0 and row[i].x0 - row[i - 1].x1 < gap and not _YEAR.search(row[i - 1].text):
+    while i > 0 and row[i].x0 - row[i - 1].x1 < gap and not _has_year(row[i - 1].text):
         i -= 1
     while j + 1 < len(row) and row[j + 1].x0 - row[j].x1 < gap and re.match(r"^[-–/(\d]", row[j + 1].text):
         j += 1
-    return _above(words, anchor, _text(row[i:j + 1]))
+    header = _above(words, anchor, _text(row[i:j + 1]))
+    basis = _basis(words, anchor)
+    return f"{basis}, {header}" if basis else header
+
+
+def _basis(words, year: Word) -> str:
+    """'Consolidated' or 'Standalone', when the table prints both as headings over groups of columns."""
+    def alone(w):
+        row = _row(words, w)
+        k, gap = row.index(w), (w.y1 - w.y0) * 0.8
+        return (k == 0 or w.x0 - row[k - 1].x1 > gap) and (k + 1 == len(row) or row[k + 1].x0 - w.x1 > gap)
+
+    height = year.y1 - year.y0
+    marks = [w for w in words if w.text.lower() in {"consolidated", "standalone"} and 0 < year.mid[1] - w.mid[1] < height * 8 and alone(w)]
+    pair = next(([a, b] for a in marks for b in marks if a.x0 < b.x0 and a.text.lower() != b.text.lower()
+                 and abs(a.mid[1] - b.mid[1]) < height / 2), None)
+    if not pair:
+        return ""
+    heads = sorted((w for w in words if _has_year(w.text) and w.x0 > 0.3 and abs(w.mid[1] - year.mid[1]) < height * 1.6),
+                   key=lambda w: w.x0)
+
+    def centre(w):  # of the whole heading, such as 'March 31, 2026', not just its year
+        row = _row(words, w)
+        i = row.index(w)
+        while i > 0 and row[i].x0 - row[i - 1].x1 < height * 0.8 and not _has_year(row[i - 1].text):
+            i -= 1
+        return (row[i].x0 + w.x1) / 2
+
+    middles = [centre(w) for w in heads]
+
+    def off(k):  # how far the two headings are from the middle of their columns
+        groups = middles[:k], middles[k:]
+        return sum(abs(m.mid[0] - (g[0] + g[-1]) / 2) for m, g in zip(pair, groups))
+
+    if len(heads) < 2:
+        return ""
+    cut = min(range(1, len(heads)), key=off)
+    return pair[heads.index(year) >= cut].text.capitalize()
 
 
 def _above(words, year: Word, header: str) -> str:
@@ -189,17 +239,20 @@ def _above(words, year: Word, header: str) -> str:
     current, reach = year, year.x1 - year.x0
     for _ in range(3):
         height = current.y1 - current.y0
-        lines = [w for w in words if height * 0.5 < current.mid[1] - w.mid[1] < height * 2.2]
+        lines = [w for w in words if height * 0.5 < current.mid[1] - w.mid[1] < height * 2.2
+                 and w.x0 < year.x1 + reach and w.x1 > year.x0 - reach]
         if not lines:
             break
         phrases = []
         for w in _row(words, max(lines, key=lambda w: w.mid[1])):
-            if phrases and w.x0 - phrases[-1][-1].x1 < height * 0.8:
+            if phrases and w.x0 - phrases[-1][-1].x1 < height * 0.8 and not _has_year(phrases[-1][-1].text):
                 phrases[-1].append(w)
             else:
                 phrases.append([w])
         over = [p for p in phrases if p[0].x0 < year.x1 + reach and p[-1].x1 > year.x0 - reach]
         part = min(over, key=lambda p: abs((p[0].x0 + p[-1].x1) / 2 - year.mid[0]), default=None)
+        if part and len(part) > 8:
+            break  # a sentence above the table, not a heading
         if not part or not (_MONTH.search(_text(part)) or _HEADER_LINE.search(_text(part))):
             break
         header, current = f"{_text(part)} {header}", part[0]
@@ -253,7 +306,7 @@ def confirm(words: list[Word], box, raw: str, unit: str) -> None:
 
 def header_warning(header: str, period: str) -> str | None:
     """Catch the classic slip: a figure taken from another year's column, or from a part-year."""
-    found = {int(y) for y in _YEAR.findall(header)} | {2000 + int(y) for y in _SHORT_FY.findall(header)}
+    found = {int(y) for y in _YEAR.findall(header)} | {2000 + int(y) for y in _SHORT_FY.findall(header) + _DATE.findall(header)}
     for start, end in _YEAR_RANGE.findall(header):
         found.discard(int(start))
         found.add(int(start) // 100 * 100 + int(end))
@@ -261,4 +314,11 @@ def header_warning(header: str, period: str) -> str | None:
         return f"The column header says '{header}', but this fact is for {period}."
     if _MONTH.search(header):
         return f"The column header says '{header}'. Check that it is a full year to March."
+    return None
+
+
+def basis_warning(header: str) -> str | None:
+    """One column of a consolidated table can be standalone, for a year before there were subsidiaries."""
+    if "standalone" in header.lower():
+        return "The column is headed 'Standalone'. Check that it can be compared with the consolidated years."
     return None

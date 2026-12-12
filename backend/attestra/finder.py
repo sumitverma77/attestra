@@ -20,16 +20,32 @@ ALIASES = {
                "depreciation and amortisation expenses"],
     "FIN.PAT": ["profit for the year", "profit loss for the year", "profit after tax", "restated profit for the year",
                 "restated profit loss for the year", "profit for the period year", "profit for the year period",
-                "profit loss for the period year", "profit loss for the year period", "restated profit after tax"],
+                "profit loss for the period year", "profit loss for the year period", "restated profit after tax",
+                "restated profit for the year net of tax", "restated profit loss for the year net of tax",
+                "restated profit loss for the period year net of tax", "profit for the year net of tax"],
     "FIN.TOTAL_EQUITY": ["total equity"],
     "FIN.BORROWINGS": ["total borrowings"],
     "FIN.CASH": ["cash and cash equivalents"],
     "ISSUE.LOT_SIZE": ["lot size", "bid lot", "market lot"],
     "PRICE.LOWER": ["floor price"], "PRICE.UPPER": ["cap price"],
 }
+# The cash flow statement can define cash differently from the balance sheet. Reported when it differs, never used.
+COMPARE = {"cash and cash equivalents at the end of the year": "FIN.CASH",
+           "cash and cash equivalents at the end of the year period": "FIN.CASH",
+           "cash and cash equivalents at the end of the period year": "FIN.CASH",
+           "cash and cash equivalents at end of the year": "FIN.CASH"}
 _ENUMERATOR = re.compile(r"^(?:[ivxl]+|[a-z]|\d+)\s*[.)]\s*|^\((?:[ivxl]+|[a-z]|\d+)\)\s*", re.I)
 _FORMULA = re.compile(r"\((?:[ivxl]+|[a-z]|\d+)(?:\s*[-–+=/]\s*(?:[ivxl]+|[a-z]|\d+))*\)\s*$|\(?\b(?:refer(?: to)? )?notes?(?: no\.?)?\s*$", re.I)
 _BAND = re.compile(r"price band\W.{0,60}?(?:₹|rs\.?|`)?\s*<(\d+)>\s*(?:/-)?\s*(?:per equity share\s*)?(?:to|-|–)\s*(?:₹|rs\.?|`)?\s*<(\d+)>", re.I)
+
+_PRE_ISSUE = re.compile(r"equity shares outstanding (?:prior to|before)(?: and after)? the (?:offer|issue)\b[^<]{0,90}<(\d+)> equity shares", re.I)
+_OFS = re.compile(r"offer for sale(?: <\d+>)* up to <(\d+)> equity shares", re.I)
+_NO_PROCEEDS = re.compile(r"not receive any (?:portion of the )?proceeds (?:from|of) the (?:offer|issue)(?! for sale)\b", re.I)
+# The statement itself comes before notes, ratios and reconciliations that repeat or adjust its figures
+_STATEMENTS = {**dict.fromkeys(("FIN.REV_OPS", "FIN.OTHER_INCOME", "FIN.PBT", "FIN.FIN_COST", "FIN.DA", "FIN.PAT"),
+                               re.compile(r"statement of profit (?:and|&) loss|profit (?:and|&) loss (?:account|statement)")),
+               **dict.fromkeys(("FIN.TOTAL_EQUITY", "FIN.BORROWINGS", "FIN.CASH"),
+                               re.compile(r"statement of assets (?:and|&) liabilities|balance sheet"))}
 
 
 def _label(text: str) -> str:
@@ -96,7 +112,8 @@ def _in_page(words, number, labels, periods) -> list[Found]:
         first = _first_value(row)
         if first is None:
             continue
-        code = labels.get(_label(_row_label(rows, n, first)))
+        label = _label(_row_label(rows, n, first))
+        code = labels.get(label) or (COMPARE.get(label) if "FIN.CASH" in labels.values() else None)
         values = [i for i, w in row[first:] if re.search(r"\d", w.text) and pages._VALUE.match(w.text) and "%" not in w.text]
         if not code or not values:
             continue
@@ -104,11 +121,16 @@ def _in_page(words, number, labels, periods) -> list[Found]:
             if len(values) == 1:
                 found.append(Found(code=code, period="-", page=number, word=values[0], quote=None))
             continue
+        mine = []
         for i in values:
             header = pages.pick(words, list(words[i][:4]))["column_header"]
             fits = [p for p in periods if header and not pages.header_warning(header, p)]
             if len(fits) == 1:  # a note number has no year above it, so it falls out here
-                found.append(Found(code=code, period=fits[0], page=number, word=i, quote=None))
+                mine.append(Found(code=code, period=fits[0], page=number, word=i,
+                                  quote="cash flow statement" if label in COMPARE else None))
+        # two columns that both look like one year cannot be told apart, so neither is used
+        taken = [m.period for m in mine]
+        found += [m for m in mine if taken.count(m.period) == 1]
     text = " ".join(f"<{i}>" if re.search(r"\d", w.text) else w.text for i, w in enumerate(words))
     if "PRICE.LOWER" in labels.values() and (m := _BAND.search(text)):
         ends = [int(g) for g in m.groups()]
@@ -116,6 +138,9 @@ def _in_page(words, number, labels, periods) -> list[Found]:
         if low and high and low <= high <= low * Decimal("1.2"):  # the cap may be at most 120% of the floor
             found += [Found(code=c, period="-", page=number, word=i, quote=None)
                       for c, i in zip(("PRICE.LOWER", "PRICE.UPPER"), ends)]
+    if "ISSUE.OFS_SHARES" in labels.values():
+        found += [Found(code=code, period="-", page=number, word=int(m[1]), quote=None)
+                  for code, shape in (("CAP.PRE_ISSUE_SHARES", _PRE_ISSUE), ("ISSUE.OFS_SHARES", _OFS)) if (m := shape.search(text))]
     return found
 
 
@@ -123,30 +148,51 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
     """The best candidate for each fact, and a note wherever other pages show another value."""
     internal = doc.kind == "Exposure summary"
     labels, periods, hits = _labels(internal), years(a.latest_fy), []
-    readable = False
+    readable, no_proceeds = False, None
     for n in range(1, doc.page_count + 1):
         words = ledger.page_words(s, doc, n)
         readable = readable or bool(words)
         text = " ".join(w.text for w in words).lower()
         if "standalone" in text and "consolidated" not in text:
             continue
-        found = _in_page(words, n, labels, periods)
-        if found:
-            hits.append((("restated" in text) + ("consolidated" in text), len(found), -n, words, found))
+        if not no_proceeds and _NO_PROCEEDS.search(text):
+            no_proceeds = n
+        found, title = _in_page(words, n, labels, periods), " ".join(text.split()[:60])
+        for item in found:
+            main = item.code in _STATEMENTS and bool(_STATEMENTS[item.code].search(title))
+            hits.append(((main, ("restated" in text) + ("consolidated" in text), len(found), -n), words, item))
     if not readable:
         raise LedgerError("This document has no readable text. Read the scanned pages first.")
     best, value, notes = {}, {}, []
-    for *_, words, found in sorted(hits, key=lambda h: h[:3], reverse=True):
-        for item in found:
-            got, slot = pages.pick(words, list(words[item.word][:4])), (item.code, item.period)
-            scale = got["scale"] if FIELDS[item.code].unit == "INR" else "UNITS"
-            try:
-                number = normalise(got["raw"], scale) if scale else None
-            except NumberError:
-                continue
-            if slot not in best or value[slot] is None and number is not None:
-                best[slot], value[slot] = item, number
-            elif number is not None and number != value[slot]:
-                notes.append(f"{FIELDS[item.code].label} {'' if item.period == '-' else item.period}".strip()
-                             + f": page {item.page} shows {got['raw']}, page {best[slot].page} was used")
-    return list(best.values()), notes[:40]
+    basis, compare = {}, []
+    for _, words, item in sorted(hits, key=lambda h: h[0], reverse=True):
+        got, slot, f = pages.pick(words, list(words[item.word][:4])), (item.code, item.period), FIELDS[item.code]
+        scale = got["scale"] if f.unit == "INR" else "UNITS"
+        try:
+            number = normalise(got["raw"], scale) if scale else None
+        except NumberError:
+            continue
+        if number is not None and number < 0 and not f.may_be_negative:
+            continue  # a deduction in a reconciliation, not the figure itself
+        if item.quote:
+            compare.append((slot, number, got["raw"], item.page))
+            continue
+        standalone = bool(f.yearly and pages.basis_warning(got["column_header"]))
+        if slot not in best or value[slot] is None and number is not None:
+            best[slot], value[slot], basis[slot] = item, number, standalone
+        elif number is not None and number != value[slot]:
+            notes.append(f"{f.label} {'' if item.period == '-' else item.period}".strip()
+                         + f": page {item.page} shows {got['raw']}, page {best[slot].page} was used")
+        elif number is not None and standalone and not basis[slot]:
+            best[slot], basis[slot] = item, True  # same figure, but this page says it is standalone
+    for slot, number, raw, page in compare:
+        if slot in best and number is not None and value[slot] is not None and number != value[slot]:
+            notes.insert(0, f"{FIELDS[slot[0]].label} {slot[1]}: the cash flow statement on page {page} ends the year at {raw}, "
+                            f"page {best[slot].page} was used. Read the note that explains the difference")
+    notes = list(dict.fromkeys(notes))[:40]
+    if no_proceeds and not internal:
+        notes.insert(0, f"Page {no_proceeds} says the company gets no proceeds from the offer. If there is no fresh issue, "
+                        "mark Fresh issue amount as not applicable")
+    if years_alone := sorted({p for (_, p), alone in basis.items() if alone}):
+        notes.insert(0, f"{', '.join(years_alone)}: the column is headed 'Standalone'. Check that it can be compared with the other years")
+    return list(best.values()), notes

@@ -115,3 +115,87 @@ def test_a_wrapped_label_is_not_cut_short(client):
 def test_formula_and_note_references_in_labels(client, label):
     got = facts(client, YEARS + [(50, 130, label), (300, 130, "200.00"), (390, 130, "180.00")])
     assert got == {("FIN.PBT", "FY2026"): "200.00", ("FIN.PBT", "FY2025"): "180.00"}
+
+
+# Layouts met in a real prospectus, rebuilt with made-up figures.
+def raws(v, code):
+    return {f["period"]: f["current"]["raw"] for f in v["facts"] if f["code"] == code and f["current"]}
+
+
+def column(x, *texts, y=100):
+    return [(x, y + 12 * i, t) for i, t in enumerate(texts)]
+
+
+def line(y, label, *values, xs=(290, 360, 430, 500)):
+    return [(50, y, label)] + [(x, y, v) for x, v in zip(xs, values)]
+
+
+def test_one_standalone_column_is_flagged_and_the_others_are_not(client):
+    page = [(50, 40, "Restated Consolidated Statement of Profit and Loss"), (50, 55, "(Rs. in million)"),
+            (352, 85, "Consolidated"), (500, 85, "Standalone"),
+            *column(285, "months ended", "June 30, 2026"), *column(355, "year ended", "March 31, 2026"),
+            *column(427, "year ended", "March 31, 2025"), *column(499, "year ended", "March 31, 2024"),
+            *line(140, "Revenue from operations", "11.00", "50.00", "40.00", "30.00")]
+    r = view(run(client, make(page)), 200)
+    v = r["appraisal"]
+    assert raws(v, "FIN.REV_OPS") == {"FY2026": "50.00", "FY2025": "40.00", "FY2024": "30.00"}
+    flagged = [p for p in ("FY2026", "FY2025", "FY2024") if fact(v, "FIN.REV_OPS", p)["warning"]]
+    assert flagged == ["FY2024"]
+    assert any(n.startswith("FY2024: the column is headed") for n in r["summary"]["skipped"])
+
+
+def test_part_year_beside_full_year_with_the_same_year_printed(client):
+    page = [(50, 40, "Restated Consolidated Statement of Assets and Liabilities"), (50, 55, "(Rs. in million)"),
+            *column(270, "As at", "June 30,", "2026"), *column(345, "As at", "March 31,", "2026"),
+            *column(415, "As at", "March 31,", "2025"), *column(485, "As at", "March 31,", "2024"),
+            *line(150, "Total Equity", "77.00", "88.00", "66.00", "55.00", xs=(310, 372, 442, 512))]
+    v = view(run(client, make(page)), 200)["appraisal"]
+    assert raws(v, "FIN.TOTAL_EQUITY") == {"FY2026": "88.00", "FY2025": "66.00", "FY2024": "55.00"}
+
+
+def test_short_dates_and_a_cash_flow_total_that_differs(client):
+    note = [(50, 40, "Notes to the restated consolidated financial statements"), (50, 55, "(Rs. in million)"),
+            (290, 100, "30-Jun-26"), (360, 100, "31-Mar-26"), (430, 100, "31-Mar-25"), (500, 100, "31-Mar-24"),
+            *line(130, "Total Borrowings", "9.00", "8.00", "7.00", "6.00"),
+            *line(150, "Cash and cash equivalents", "1.00", "2.00", "3.00", "4.00")]
+    flow = [(50, 40, "Restated Consolidated Statement of Cash Flows"), (50, 55, "(Rs. in million)"),
+            (360, 100, "Fiscal 2026"), (430, 100, "Fiscal 2025"), (500, 100, "Fiscal 2024"),
+            *line(130, "Cash and cash equivalents at the end of the year", "2.50", "3.00", "4.00", xs=(360, 430, 500))]
+    r = view(run(client, book(note, flow)), 200)
+    assert raws(r["appraisal"], "FIN.BORROWINGS") == {"FY2026": "8.00", "FY2025": "7.00", "FY2024": "6.00"}
+    assert raws(r["appraisal"], "FIN.CASH") == {"FY2026": "2.00", "FY2025": "3.00", "FY2024": "4.00"}
+    told = [n for n in r["summary"]["skipped"] if "cash flow statement" in n]
+    assert len(told) == 1 and "FY2026" in told[0] and "2.50" in told[0]
+
+
+def test_the_statement_wins_over_a_reconciliation_that_deducts(client):
+    head = [(50, 55, "(Rs. in million)"), (360, 100, "Fiscal 2026"), (430, 100, "Fiscal 2025"), (500, 100, "Fiscal 2024")]
+    ratios = [(50, 40, "Notes to the restated consolidated financial statements"), *head,
+              *line(130, "Revenue from operations", "50.00", "40.00", "30.00", xs=(360, 430, 500)),
+              *line(150, "Finance cost", "5.00", "4.00", "3.00", xs=(360, 430, 500)),
+              *line(170, "Other income", "(2.00)", "(1.00)", "(0.50)", xs=(360, 430, 500))]
+    statement = [(50, 40, "Summary of restated consolidated statement of profit and loss"), *head,
+                 *line(130, "Other income", "2.00", "1.00", "0.50", xs=(360, 430, 500))]
+    v = view(run(client, book(ratios, statement)), 200)["appraisal"]
+    assert raws(v, "FIN.OTHER_INCOME") == {"FY2026": "2.00", "FY2025": "1.00", "FY2024": "0.50"}
+
+
+def test_share_counts_and_no_proceeds_from_the_offer_page(client):
+    page = [(50, 60, "Offer for Sale"), (260, 60, "Up to 1,234,567 Equity Shares of face value of Rs. 2 each"),
+            (50, 90, "Equity Shares outstanding prior to and after the Offer"), (330, 90, "9,876,543 Equity Shares of face value"),
+            (50, 120, "Our Company will not receive any portion of the proceeds from the Offer.")]
+    r = view(run(client, make(page)), 200)
+    v = r["appraisal"]
+    assert fact(v, "CAP.PRE_ISSUE_SHARES", "-")["raw"] == "9,876,543"
+    assert fact(v, "ISSUE.OFS_SHARES", "-")["raw"] == "1,234,567"
+    assert fact(v, "ISSUE.FRESH_AMOUNT", "-") is None  # a person decides this, the reader only points to the page
+    assert any("no proceeds" in n for n in r["summary"]["skipped"])
+
+
+def test_years_printed_on_different_lines(client):
+    page = [(50, 40, "Restated Consolidated Statement of Profit and Loss"), (50, 55, "(Rs. in million)"),
+            *column(270, "months ended", "June 30, 2026"), *column(350, "year ended", "March 31,", "2026"),
+            *column(415, "year ended", "March 31, 2025"), *column(495, "year ended", "March 31,", "2024"),
+            *line(150, "Revenue from operations", "11.00", "50.00", "40.00", "30.00", xs=(315, 375, 445, 512))]
+    v = view(run(client, make(page)), 200)["appraisal"]
+    assert raws(v, "FIN.REV_OPS") == {"FY2026": "50.00", "FY2025": "40.00", "FY2024": "30.00"}

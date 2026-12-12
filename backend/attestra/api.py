@@ -130,7 +130,7 @@ class NewPack(BaseModel):
 
 def _fact(v, case):
     f, e = FIELDS[v.code], case.evidence.get(v.id)
-    warning = pages.header_warning(v.column_header, v.period) if f.yearly and v.column_header else None
+    warning = (pages.header_warning(v.column_header, v.period) or pages.basis_warning(v.column_header)) if f.yearly and v.column_header else None
     return {k: getattr(v, k) for k in ("id", "version_no", "status", "raw", "scale", "source", "page", "row_label",
                                        "column_header", "reason", "actor", "created_at")} | {
         "display": display(Decimal(v.number), f.unit) if v.number is not None else v.raw or "Not applicable",
