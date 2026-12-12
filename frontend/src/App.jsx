@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Password, PolicyPack, SignIn, Users } from "./Account.jsx";
 import { api } from "./api.js";
 import Overview from "./Overview.jsx";
-import { Pill, when, words } from "./ui.jsx";
+import { Brand, Icon, Meter, Pill, Tile, Trends, when, words } from "./ui.jsx";
 import Viewer from "./Viewer.jsx";
 import { Note, OpenItems, Review, Scenario } from "./Work.jsx";
 
-const TABS = ["Overview", "Facts", "Documents", "Financials", "Policy checks", "Open items", "IC Note", "Scenario", "Review", "Audit trail"];
+const TABS = [
+  ["This appraisal", [["Overview", "grid"], ["Documents", "file"], ["Facts", "list"]]],
+  ["Analysis", [["Financials", "chart"], ["Policy checks", "shield"], ["Open items", "alert"], ["Scenario", "sliders"]]],
+  ["Output", [["IC Note", "note"], ["Review", "send"], ["Audit trail", "clock"]]],
+];
 const PROPOSAL = "PROP.APPLICATION_AMOUNT";
 
 export default function App() {
@@ -15,7 +19,7 @@ export default function App() {
   const [meta, setMeta] = useState(null);
   const [list, setList] = useState([]);
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState(TABS[0]);
+  const [tab, setTab] = useState("Overview");
   const [slot, setSlot] = useState(null);
   const [at, setAt] = useState(null); // the page on screen: { document_id, page }
   const [picking, setPicking] = useState(false);
@@ -42,12 +46,12 @@ export default function App() {
     setList(await api("/appraisals"));
   };
   const go = (name) => run(async () => { setData(null); choose(null); setScreen(name); if (name === "Appraisals") setList(await api("/appraisals")); });
-  const open = (path, body) => run(async () => { setData(await api(path, body)); setTab(TABS[0]); choose(null); setFound(null); });
+  const open = (path, body) => run(async () => { setData(await api(path, body)); setTab("Overview"); choose(null); setFound(null); });
   const base = `/appraisals/${data?.id}`;
   const post = (path, body) => run(async () => { setData(await api(base + path, body)); setPick(null); setPicking(false); });
   const choose = (key) => { setSlot(key); setAt(null); setPick(null); setPicking(false); };
-  const upload = (file, kind, as_of) => run(async () => setData(
-    await api(`${base}/documents?${new URLSearchParams({ filename: file.name, kind, ...(as_of && { as_of }) })}`, file)));
+  const upload = (file, about) => run(async () => setData(
+    await api(`${base}/documents?${new URLSearchParams({ filename: file.name, ...about })}`, file)));
   const extract = (d, how) => run(async () => {
     setFound(null);
     const r = await api(`${base}/documents/${d.id}/${how}`, {});
@@ -76,9 +80,11 @@ export default function App() {
     if (m.user) await start(m.user);
   }); }, []);
 
-  if (!user) return <><header><span className="brand">Attestra</span></header><main>
-    {error && <p className="error" role="alert">{error}</p>}
-    {me && <SignIn setup={me.needs_setup} run={run} done={start} busy={busy} />}</main></>;
+  if (!user) return <div className="door">
+    <div className="pitch"><Brand /><h1>Every number, attested.</h1><p>IPO appraisals for the Debt Capital Markets team, from offer document to committee note.</p>
+      <ul><li><Icon n="file" />Figures linked to their page in the source</li><li><Icon n="shield" />Investment Policy limits tested, with headroom</li><li><Icon n="people" />People verify, decide and approve</li></ul></div>
+    <main>{error && <p className="alert" role="alert">{error}</p>}
+      {me && <SignIn setup={me.needs_setup} run={run} done={start} busy={busy} />}</main></div>;
 
   const editable = user.role === "MAKER" && data?.state === "DRAFT";
   const selected = data?.facts.find((f) => `${f.code} ${f.period}` === slot);
@@ -91,26 +97,31 @@ export default function App() {
     onRead={editable ? () => run(async () => setData(await api(`${base}/documents/${at.document_id}/pages/${at.page}/ocr`, {}))) : null} busy={busy}
     onPick={picking ? pickBox : null} onLink={() => setPick({ ...at, box: null })} />;
   const count = { "Open items": data?.exceptions.filter((e) => e.blocks).length };
-  const screens = ["Appraisals", ...(user.role === "VIEWER" ? [] : ["Policy rules"]), ...(user.role === "ADMIN" ? ["People"] : [])];
+  const screens = [["Appraisals", "home"], ...(user.role === "VIEWER" ? [] : [["Policy rules", "shield"]]), ...(user.role === "ADMIN" ? [["People", "people"]] : [])];
+  const turn = (t) => { setTab(t); setError(""); choose(null); };
+  const signOut = () => run(async () => { await api("/logout", {}); setData(null); setMe({ needs_setup: false, user: null }); });
+  const link = (name, icon, on, act, extra) => <button key={name} aria-current={on ? "page" : undefined} onClick={act}><Icon n={icon} />{name}{extra}</button>;
 
-  return <>
-    <header>
-      <button className="brand" onClick={() => go("Appraisals")}>Attestra</button>
-      {screens.map((x) => <button key={x} aria-current={!data && x === screen ? "page" : undefined} onClick={() => go(x)}>{x}</button>)}
-      <span className="company">{data && <>{data.company} <Pill s={data.state} /></>}</span>
-      <button title="Change password" onClick={() => go("Change password")}>{user.name} <span className="muted">({words(user.role)})</span></button>
-      <button onClick={() => run(async () => { await api("/logout", {}); setData(null); setMe({ needs_setup: false, user: null }); })}>Sign out</button>
-    </header>
-    {data?.is_sample && <div className="banner">Sample data. This company is fictional and its numbers are made up.</div>}
+  return <div className="shell">
+    <nav className="side" aria-label="Main">
+      <button className="brand" aria-label="Attestra, all appraisals" onClick={() => go("Appraisals")}><Brand /></button>
+      {screens.map(([x, n]) => link(x, n, !data && x === screen, () => go(x)))}
+      {data && TABS.map(([group, tabs]) => <Fragment key={group}><h3>{group}</h3>
+        {tabs.map(([t, n]) => link(t, n, t === tab, () => turn(t), count[t] > 0 && <span className="count">{count[t]}</span>))}</Fragment>)}
+      <div className="me"><button title="Change password" aria-current={!data && screen === "Change password" ? "page" : undefined} onClick={() => go("Change password")}>
+        <Icon n="people" /><span>{user.name}<small>{words(user.role)}</small></span></button>{link("Sign out", "out", false, signOut)}</div>
+    </nav>
     <main aria-busy={busy}>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <p className="alert" role="alert">{error}</p>}
       {!data ? screen === "People" ? <Users user={user} roles={meta?.roles ?? []} run={run} busy={busy} />
         : screen === "Change password" ? <Password run={run} busy={busy} />
         : screen === "Policy rules" ? meta && <PolicyPack user={user} meta={meta} run={run} busy={busy} />
-          : <Home list={list} user={user} open={open} busy={busy} /> : <>
-        <nav>{TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined}
-          onClick={() => { setTab(t); setError(""); choose(null); }}>{t}{count[t] > 0 && <span className="count">{count[t]}</span>}</button>)}</nav>
-        {tab === "Overview" && <Overview data={data} user={user} go={(t) => t === "Policy rules" ? go(t) : (choose(null), setTab(t))} />}
+          : <Home list={list} user={user} open={open} busy={busy} go={go} /> : <>
+        <header className="top"><h1>{data.company}</h1><Pill s={data.state} />
+          <div className="row"><a className="button" href={`/api${base}/files/IC_Note.docx`}>Download IC Note</a><a className="button" href={`/api${base}/files/IPO_Working.xlsx`}>Download IPO Working</a></div>
+          <p>Version {data.version_no}, financials {data.years.at(-1)} to {data.years[0]}, {data.policy.confirmed ? "policy rules approved" : "policy rules not approved yet"}</p></header>
+        {data.is_sample && <div className="banner">Sample data. This company is fictional and its numbers are made up.</div>}
+        {tab === "Overview" && <Overview data={data} user={user} go={(t) => t === "Policy rules" ? go(t) : turn(t)} />}
         {tab === "Facts" && <Facts data={data} slot={slot} setSlot={choose} viewer={viewer} review={editable && waiting(data).length > 0 ? () => review(data, null) : null}>
           {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta} editable={editable} verifyNext={waiting(data).length > 1 ? verifyNext : null}
             documents={data.documents} pick={pick} openAt={(to, choosing) => { setAt(to); setPicking(choosing); setPick(null); }} post={post} busy={busy} />
@@ -124,42 +135,60 @@ export default function App() {
         {tab === "IC Note" && <Note data={data} post={post} editable={editable} busy={busy} />}
         {tab === "Scenario" && <Scenario base={base} data={data} run={run} busy={busy} />}
         {tab === "Review" && <Review base={base} data={data} user={user} post={post} busy={busy} />}
-        {tab === "Audit trail" && <Audit audit={data.audit} />}
+        {tab === "Audit trail" && <Audit audit={data.audit} facts={data.facts} />}
       </>}
     </main>
-  </>;
+  </div>;
 }
 
-function Home({ list, user, open, busy }) {
+function Home({ list, user, open, busy, go }) {
   const create = (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     open("/appraisals", { company: f.get("company"), latest_fy: Number(f.get("fy")) });
   };
   const maker = user.role === "MAKER", viewer = user.role === "VIEWER";
-  return <div className={maker ? "home" : ""}>
-    <section>
-      <h1>{viewer ? "Approved notes" : "Appraisals"}</h1>
-      {user.role === "ADMIN" && <p className="panel">An administrator manages people but cannot create or approve appraisals. Open <b>People</b> to add a maker, a checker and two compliance officers.</p>}
-      {list.length === 0 && <p className="muted">{maker ? "None yet. Open the sample to see how it works, or start a new one." : "None yet. A person with the maker role creates appraisals."}</p>}
-      <ul className="list">{list.map((a) => <li key={a.id}>{viewer
-        ? <a className="button" href={`/api/appraisals/${a.id}/files/IC_Note.docx`}><b>{a.company}</b><span>Download the approved IC Note</span></a>
-        : <button onClick={() => open(`/appraisals/${a.id}`)}><b>{a.company} <Pill s={a.state} /></b>
-          <span>Latest year FY{a.latest_fy}, created {when(a.created_at)}</span></button>}</li>)}</ul>
-      {maker && <button disabled={busy} onClick={() => open("/sample", {})}>Create sample appraisal</button>}
-    </section>
-    {maker && <form onSubmit={create}>
-      <h2>New appraisal</h2>
-      <label>Company<input name="company" required maxLength="200" /></label>
-      <label>Latest audited year (FY)<input name="fy" type="number" min="2000" max="2100" defaultValue="2026" required /></label>
-      <button className="primary" disabled={busy}>Create</button>
-    </form>}
-  </div>;
+  const inState = (s) => list.filter((a) => a.state === s).length;
+  const left = (a) => a.failed ? `${a.failed} policy ${a.failed === 1 ? "check" : "checks"} failed` : a.blocking ? `${a.blocking} open ${a.blocking === 1 ? "item" : "items"}` : "Nothing open";
+  return <>
+    <header className="top"><h1>{viewer ? "Approved notes" : "IPO appraisals"}</h1>
+      {maker && <div className="row"><button disabled={busy} onClick={() => open("/sample", {})}>Create sample appraisal</button></div>}
+      <p>{viewer ? "Notes a checker has approved." : "Figures traced to their page, limits tested, and people making every decision."}</p></header>
+    {user.role === "ADMIN" && <div className="hero"><div><small>Administrator</small><h2>You manage people, not appraisals</h2>
+      <p>Makers create appraisals, checkers approve them, and two compliance officers set the policy rules.</p></div>
+      <button className="primary" onClick={() => go("People")}>Open People</button></div>}
+    {!viewer && <div className="tiles"><Tile label="Appraisals" value={list.length} sub="In total" /><Tile label="In draft" value={inState("DRAFT")} sub="With the maker" />
+      <Tile label="In review" value={inState("SUBMITTED")} sub="With the checker" /><Tile label="Approved" value={inState("APPROVED")} sub="Final files stored" /></div>}
+    <div className={maker ? "home" : ""}>
+      <section>
+        {list.length === 0 && <p className="card muted">{maker ? "None yet. Create the sample to see how it works, or start a new one."
+          : viewer ? "None yet." : "None yet. A person with the maker role creates appraisals."}</p>}
+        <ul className="deals">{list.map((a) => <li key={a.id}>{viewer
+          ? <a className="button deal" href={`/api/appraisals/${a.id}/files/IC_Note.docx`}><span className="name">{a.company}<Icon n="download" /></span><small>Download the approved IC Note (Word)</small></a>
+          : <button className="deal" onClick={() => open(`/appraisals/${a.id}`)}><span className="name">{a.company} <Pill s={a.state} /></span>
+            <small>FY{a.latest_fy}, created {when(a.created_at)}</small>
+            {a.total && <><Meter value={a.settled / a.total} label={`${a.settled} of ${a.total} facts settled`} />
+              <span><small>{a.settled} of {a.total} facts settled</small><small className={a.failed ? "error" : ""}>{left(a)}</small></span></>}</button>}</li>)}</ul>
+      </section>
+      {maker && <form onSubmit={create}>
+        <h2>New appraisal</h2>
+        <label>Company<input name="company" required maxLength="200" /></label>
+        <label>Latest audited year (FY)<input name="fy" type="number" min="2000" max="2100" defaultValue="2026" required /></label>
+        <button className="primary" disabled={busy}>Create</button>
+      </form>}
+    </div>
+  </>;
 }
 
 function Facts({ data, slot, setSlot, viewer, review, children }) {
-  const sections = [...new Set(data.facts.map((f) => f.section))];
-  const done = data.facts.filter((f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status)).length;
+  const [only, setOnly] = useState("All");
+  const groups = {
+    All: () => true, "To verify": (f) => f.current?.status === "PROPOSED", Missing: (f) => !f.current || f.current.status === "REJECTED",
+    Settled: (f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status),
+  };
+  const codes = new Set(data.facts.filter(groups[only]).map((f) => f.code));
+  const listed = data.facts.filter((f) => codes.has(f.code));
+  const sections = [...new Set(listed.map((f) => f.section))];
   const cell = (f) => {
     const key = `${f.code} ${f.period}`;
     return <button className={`fact ${f.current?.status ?? "MISSING"}`} aria-pressed={key === slot} onClick={() => setSlot(key)}
@@ -168,17 +197,18 @@ function Facts({ data, slot, setSlot, viewer, review, children }) {
   };
   return <div className={viewer ? "split reading" : "split"}>
     {viewer || <section>
-      <p className="muted">{done} of {data.facts.length} facts settled. Only verified facts reach calculations and policy checks.</p>
-      {review && <p><button className="primary" onClick={review}>Check facts one by one</button></p>}
+      <div className="chips">{Object.entries(groups).map(([name, test]) => <button key={name} aria-pressed={only === name} onClick={() => setOnly(name)}>
+        {name} {data.facts.filter(test).length}</button>)}{review && <button className="primary" onClick={review}>Check facts one by one</button>}</div>
       <p className="legend"><i className="VERIFIED" />Verified <i className="PROPOSED" />Needs verification <i className="REJECTED" />Rejected <i className="MISSING" />Missing</p>
+      {listed.length === 0 && <p className="card muted">None.</p>}
       {sections.map((s) => {
-        const rows = Object.groupBy(data.facts.filter((f) => f.section === s), (f) => f.code);
+        const rows = Object.groupBy(listed.filter((f) => f.section === s), (f) => f.code);
         const yearly = s === "Financials";
-        return <table key={s}>
+        return <div className="card" key={s}><table>
           <thead><tr><th>{s}</th>{yearly ? data.years.map((y) => <th className="num" key={y}>{y}</th>) : <th className="num">Value</th>}</tr></thead>
           <tbody>{Object.values(rows).map((fs) => <tr key={fs[0].code}><td>{fs[0].label}{!fs[0].critical && <small>Optional</small>}</td>
             {fs.map((f) => <td className="num" key={f.period}>{cell(f)}</td>)}</tr>)}</tbody>
-        </table>;
+        </table></div>;
       })}
     </section>}
     <aside>{children}</aside>
@@ -191,6 +221,7 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
   const c = f.current;
   const proposal = f.code === PROPOSAL;
   const amount = f.unit === "INR";
+  const passed = c?.confidence?.filter((x) => x.ok).length;
   const yearly = f.period !== "-";
   const options = { RATING: meta?.ratings, OUTLOOK: meta?.outlooks }[f.unit];
   const [v, setV] = useState(() => ({
@@ -239,6 +270,9 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
         {c.reason && <><dt>Reason</dt><dd>{c.reason}</dd></>}
         <dt>Version</dt><dd>{c.version_no}, by {c.actor}</dd>
       </dl>
+      {c.confidence && <><h3>Source confidence: {passed} of {c.confidence.length} checks</h3>
+        <Meter value={passed / c.confidence.length} label="Source checks passed" />
+        <ul className="proof">{c.confidence.map((x) => <li key={x.text} className={x.ok ? "" : "error"}><Icon n={x.ok ? "check" : "alert"} />{!x.ok && "Not met: "}{x.text}</li>)}</ul></>}
       {c.evidence && <button onClick={() => openAt({ document_id: c.evidence.document_id, page: c.page }, false)}>Show on page</button>}
       {editable && c.status === "PROPOSED" && <div className="decide">
         {c.missing_citation.length > 0 && <p className="error">Add before verifying: {c.missing_citation.join(", ")}.</p>}
@@ -283,22 +317,29 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
 
 function Documents({ data, meta, upload, extract, found, openAt, editable, busy }) {
   const [kind, setKind] = useState(meta?.kinds[0]);
-  const dated = meta?.dated_kinds.includes(kind);
+  const dated = meta?.dated_kinds.includes(kind), internal = meta?.internal_kinds.includes(kind);
   const send = async (e) => {
     e.preventDefault();
     const form = e.target, f = new FormData(form);
     const taken = f.get("as_of");
-    if (await upload(f.get("file"), kind, taken && new Date(taken).toISOString())) { form.reset(); setKind(meta.kinds[0]); }
+    if (await upload(f.get("file"), { kind, owner: f.get("owner"), edition: f.get("edition"), level: f.get("level"),
+      ...(taken && { as_of: new Date(taken).toISOString() }) })) { form.reset(); setKind(meta.kinds[0]); }
   };
   return <div className="home">
     <section>
-      <table><thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th>SHA-256</th>{editable && <th>Find facts</th>}</tr></thead>
-        <tbody>{data.documents.map((d) => <tr key={d.id}><td><button onClick={() => openAt({ document_id: d.id, page: 1 })}>{d.filename}</button></td>
-          <td>{d.kind}{d.as_of && <small>Taken {when(d.as_of)}</small>}</td><td className="num">{d.page_count}</td><td><code title={d.sha256}>{d.sha256.slice(0, 12)}</code></td>
-          {editable && <td><div className="row"><button className="primary" disabled={busy} onClick={() => extract(d, "find")}>{busy ? "Working" : "In tables"}</button>
-            {!d.internal && <button disabled={busy} onClick={() => extract(d, "extract")}>With AI</button>}</div></td>}</tr>)}</tbody></table>
+      {data.documents.map((d) => <article className="card doc" key={d.id}><Icon n="file" /><div>
+        <h2>{d.filename}</h2><small>{d.kind}, {d.page_count} {d.page_count === 1 ? "page" : "pages"}</small>
+        <dl>
+          <div><dt>Source owner</dt><dd>{d.owner || "Not given"}</dd></div><div><dt>Version or date</dt><dd>{d.edition || "Not given"}</dd></div>
+          <div><dt>Confidentiality</dt><dd className="cap">{words(d.confidentiality)}</dd></div>
+          {d.as_of && <div><dt>Data taken</dt><dd>{when(d.as_of)}</dd></div>}
+          <div><dt>Uploaded</dt><dd>{when(d.created_at)} by {d.actor}</dd></div><div><dt>Checksum (SHA-256)</dt><dd><code title={d.sha256}>{d.sha256.slice(0, 16)}</code></dd></div>
+        </dl>
+        <div className="row"><button onClick={() => openAt({ document_id: d.id, page: 1 })}>Open</button>
+          {editable && <><button className="primary" disabled={busy} onClick={() => extract(d, "find")}>{busy ? "Working" : "Find facts in tables"}</button>
+            {!d.internal && <button disabled={busy} onClick={() => extract(d, "extract")}>Find facts with AI</button>}</>}</div></div></article>)}
       {data.documents.length === 0 && <p className="muted">No documents yet.</p>}
-      {editable && data.documents.length > 0 && <p className="muted">"In tables" reads the document on this machine and looks for known row labels. A long prospectus can take a minute. "With AI" needs an API key and sends text from the likely pages to the Claude AI service, so it is for public documents only. Either way, a person must verify every suggestion.</p>}
+      {editable && data.documents.length > 0 && <p className="muted">"Find facts in tables" reads the document on this machine and looks for known row labels. A long prospectus can take a minute. "Find facts with AI" needs an API key and sends text from the likely pages to the Claude AI service, so it is for public documents only. Either way, a person must verify every suggestion.</p>}
       {found && <div className="panel" role="status"><b>{found.filename}</b>: {found.added} added for verification, {found.second_source} recorded as a second source, {found.same} already present.
         {found.skipped.length > 0 && <details><summary>{found.skipped.length} left out, with reasons</summary><ul>{found.skipped.map((x) => <li key={x}>{x}</li>)}</ul></details>}</div>}
     </section>
@@ -307,6 +348,9 @@ function Documents({ data, meta, upload, extract, found, openAt, editable, busy 
       <label>File<input name="file" type="file" accept="application/pdf,.pdf" required /></label>
       <label>Type<select value={kind} onChange={(e) => setKind(e.target.value)}>{meta?.kinds.map((k) => <option key={k}>{k}</option>)}</select></label>
       {dated && <label>Taken at<input name="as_of" type="datetime-local" required /></label>}
+      <label>Source owner<input name="owner" maxLength="200" placeholder="Such as the lead manager" /></label>
+      <label>Version or date on the document<input name="edition" maxLength="100" /></label>
+      <label>Confidentiality<select name="level" key={kind}>{meta?.levels.filter((l) => !(internal && l === "PUBLIC")).map((l) => <option key={l} value={l}>{words(l)}</option>)}</select></label>
       <button className="primary" disabled={busy}>{busy ? "Working" : "Upload"}</button>
       <p className="muted">Up to 80 MB. The file is kept in the app's database.</p>
     </form>}
@@ -319,13 +363,14 @@ function Financials({ data, show }) {
   const picked = data.results.find((r) => id(r) === key);
   const cell = (r) => r ? <button className={`fact calc ${r.status}`} aria-pressed={id(r) === key} onClick={() => setKey(id(r))}>
     {r.display ?? ({ NOT_MEANINGFUL: "n.m.", DIV_BY_ZERO: "n.m.", MISSING_INPUT: "Missing" }[r.status] ?? "Blocked")}</button> : <span className="muted">n/a</span>;
-  const table = (title, rows, heads, find) => <table>
+  const table = (title, rows, heads, find) => <div className="card"><table>
     <thead><tr><th>{title}</th>{heads.map((h) => <th className="num" key={h}>{h}</th>)}</tr></thead>
     <tbody>{Object.values(Object.groupBy(rows, (r) => r.code)).map((rs) => <tr key={rs[0].code}><td>{rs[0].label}</td>
       {heads.map((h) => <td className="num" key={h}>{cell(rs.find((r) => find(r, h)))}</td>)}</tr>)}</tbody>
-  </table>;
+  </table></div>;
   return <div className="split">
     <section>
+      <div className="card"><h2>Three-year performance</h2><Trends data={data} /></div>
       {table("Financial analysis", data.results.filter((r) => ["YEAR", "GROWTH"].includes(r.scope)), data.years, (r, h) => r.period === h)}
       {table("Valuation and holding", data.results.filter((r) => r.scope === "CASE"), ["Lower band", "Upper band"],
         (r, h) => h.toUpperCase().startsWith(r.case))}
@@ -350,28 +395,30 @@ function Financials({ data, show }) {
 
 function Policy({ data }) {
   const { policy, checks } = data;
+  const used = (c) => `${(c.used * 100).toFixed(1)}% of the limit used`;
   return <section>
-    <div className="headline"><Pill s={policy.headline} />
-      <div>{policy.withheld.length > 0 && <p>No overall conclusion yet: {policy.withheld.join("; ")}.</p>}
-        {policy.by_status.FAIL.length > 0 && <p><b>Certain failures: {policy.by_status.FAIL.join(", ")}</b></p>}</div></div>
-    <table className="checks"><thead><tr><th>Rule</th><th>Requirement</th><th>Status</th><th>Result</th><th>Headroom</th></tr></thead>
-      <tbody>{checks.map((c) => <tr key={c.rule_id}><td>{c.rule_id}</td>
-        <td>{c.threshold}<small>{c.clause ?? "Clause not confirmed"}</small></td>
-        <td><Pill s={c.status} /></td>
-        <td>{c.actual}<small>{c.trace}</small>{c.blocking.map((b) => <small key={b}>• {b}</small>)}</td>
-        <td>{c.headroom || "n/a"}</td></tr>)}</tbody></table>
+    <div className="card headline"><Pill s={policy.headline} />
+      <div>{policy.withheld.length > 0 ? <p>No overall conclusion yet: {policy.withheld.join("; ")}.</p> : <p>All inputs are settled and the rules are approved.</p>}
+        {policy.by_status.FAIL.length > 0 && <p className="error"><b>Certain failures: {policy.by_status.FAIL.join(", ")}</b></p>}</div></div>
+    <div className="card">{checks.map((c) => <article className={`rule ${c.status}`} key={c.rule_id}><b>{c.rule_id}</b>
+      <div><b>{c.threshold}</b><small>{c.clause ? `Policy clause: ${c.clause}` : "Clause not confirmed"}</small></div>
+      <div><p>{c.actual || "No result yet"}</p><small>{c.trace}</small>{c.blocking.length > 0 && <small>Waiting for: {c.blocking.join("; ")}</small>}</div>
+      <div className="room"><Pill s={c.status} />
+        {c.used !== null && <><Meter value={c.used} tone={c.status === "FAIL" ? "bad" : c.used > 0.9 ? "warn" : ""} label={used(c)} /><small>{used(c)}</small></>}
+        {c.headroom && <small>Headroom {c.headroom}</small>}</div></article>)}</div>
     <p className="muted">Rule pack {policy.pack}. {policy.source}</p>
   </section>;
 }
 
-function Audit({ audit }) {
-  return <section>
+function Audit({ audit, facts }) {
+  const labels = Object.fromEntries(facts.map((f) => [f.code, f.label]));
+  return <section className="card">
     <p className={audit.intact ? "ok" : "error"}>{audit.intact ? "Hash chain intact." : "Hash chain broken: a record was altered."} {audit.events.length} events.</p>
     <table><thead><tr><th>#</th><th>When</th><th>Who</th><th>What</th><th>Hash</th></tr></thead>
       <tbody>{audit.events.toReversed().map((e) => {
         const p = JSON.parse(e.payload);
         return <tr key={e.seq}><td>{e.seq}</td><td>{when(e.created_at)}</td><td>{e.actor}</td>
-          <td>{words(e.action)}<small>{[p.code && `${p.code}${p.period === "-" ? "" : ` ${p.period}`}`, p.raw && `${p.raw}${p.scale && p.scale !== "UNITS" ? ` ${words(p.scale)}` : ""}`,
+          <td><span className="cap">{words(e.action)}</span><small>{[p.code && `${labels[p.code] ?? p.code}${p.period === "-" ? "" : ` ${p.period}`}`, p.raw && `${p.raw}${p.scale && p.scale !== "UNITS" ? ` ${words(p.scale)}` : ""}`,
             p.company, p.filename, p.section && words(p.section), p.item, p.body, p.reason].filter(Boolean).join(". ")}</small></td>
           <td><code title={e.hash}>{e.hash.slice(0, 12)}</code></td></tr>;
       })}</tbody></table>

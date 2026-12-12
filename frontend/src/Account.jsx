@@ -9,7 +9,7 @@ export function SignIn({ setup, run, done, busy }) {
     const f = fields(e);
     run(async () => done(await api(setup ? "/setup" : "/login", { ...f, ...(setup && { test_accounts: Boolean(f.test_accounts) }) })));
   };
-  return <form className="signin panel" onSubmit={submit}>
+  return <form className="signin" onSubmit={submit}>
     <h1>{setup ? "Set up Attestra" : "Sign in"}</h1>
     {setup && <p className="muted">Create the administrator account. It can add the people who will use the app.</p>}
     <label>User name<input name="name" required maxLength="40" autoComplete="username" defaultValue={setup ? "admin" : ""} autoFocus /></label>
@@ -29,19 +29,18 @@ export function Users({ user, roles, run, busy }) {
     run(async () => { setList(await api("/users", f)); form.reset(); });
   };
   const tests = ["maker", "checker", "compliance1", "compliance2", "viewer"].filter((n) => !list.some((u) => u.name === n));
-  return <div className="home">
+  return <><header className="top"><h1>People</h1><p>Who can use Attestra, and what each person may do.</p></header><div className="home">
     <section>
-      <h1>People</h1>
-      {list.length > 0 && tests.length > 0 && <form className="panel" onSubmit={(e) => { const f = fields(e); run(async () => setList(await api("/users/test-accounts", f))); }}>
+      {list.length > 0 && tests.length > 0 && <form className="card" onSubmit={(e) => { const f = fields(e); run(async () => setList(await api("/users/test-accounts", f))); }}>
         <h2>Trying the app out?</h2>
         <p className="muted">Add test accounts with one password: {tests.join(", ")}. Do not do this for real use.</p>
         <div className="row"><input name="password" type="password" aria-label="Password for the test accounts" placeholder="Password, at least 8 characters" required minLength="8" maxLength="200" autoComplete="new-password" />
           <button className="primary" disabled={busy}>Add test accounts</button></div></form>}
-      <table><thead><tr><th>User name</th><th>Role</th><th>New password</th></tr></thead>
+      <div className="card middle"><table><thead><tr><th>User name</th><th>Role</th><th>New password</th></tr></thead>
         <tbody>{list.map((u) => <tr key={u.name}><td>{u.name}</td><td>{words(u.role)}</td><td>{u.name !== user.name &&
           <form className="row" onSubmit={(e) => { const f = fields(e), form = e.target; run(async () => { setList(await api(`/users/${u.name}/password`, f)); form.reset(); setReset(u.name); }); }}>
             <input name="password" type="password" aria-label={`New password for ${u.name}`} required minLength="8" maxLength="200" autoComplete="new-password" />
-            <button disabled={busy}>Reset</button>{reset === u.name && <span className="ok">Done</span>}</form>}</td></tr>)}</tbody></table>
+            <button disabled={busy}>Reset</button>{reset === u.name && <span className="ok">Done</span>}</form>}</td></tr>)}</tbody></table></div>
     </section>
     <form onSubmit={add}>
       <h2>Add a person</h2>
@@ -50,7 +49,7 @@ export function Users({ user, roles, run, busy }) {
       <label>Role<select name="role">{roles.map((r) => <option key={r} value={r}>{words(r)}</option>)}</select></label>
       <button className="primary" disabled={busy}>Add</button>
     </form>
-  </div>;
+  </div></>;
 }
 
 export function Password({ run, busy }) {
@@ -93,9 +92,8 @@ export function PolicyPack({ user, meta, run, busy }) {
     run(async () => setP(await api("/policy", { rules, reason: f.reason })));
   };
   return <section>
-    <h1>Policy rules</h1>
-    <p>In force: <b>{p.current.name} {p.current.version}</b>{p.current.confirmed ? `, approved by ${p.current.approver}` : ". Not approved yet, so no appraisal can be submitted."}</p>
-    {p.versions.map((v) => <div className="item" key={v.id}>
+    <header className="top"><h1>Policy rules</h1><p>In force: <b>{p.current.name} {p.current.version}</b>{p.current.confirmed ? `, approved by ${p.current.approver}` : ". Not approved yet, so no appraisal can be submitted."}</p></header>
+    {p.versions.map((v) => <div className="item card" key={v.id}>
       <div><b>{v.version}</b> written by {v.author}. {v.reason}
         {!v.confirmed && <ul>{Object.entries(v.rules).map(([id, r]) => <li key={id}>{id} {r.title}. {r.clause}
           {r.grade && `. Floor ${r.grade}`}{r.threshold && `. Threshold ${PERCENT.includes(id) ? `${shown(id, r.threshold)}%` : `₹${shown(id, r.threshold)} crore`}`}</li>)}</ul>}
@@ -103,7 +101,7 @@ export function PolicyPack({ user, meta, run, busy }) {
       {!v.confirmed && compliance && v.author !== user.name && <button className="primary" disabled={busy}
         onClick={() => run(async () => setP(await api(`/policy/${v.id}/approve`, {})))}>Approve</button>}
     </div>)}
-    {compliance ? <form onSubmit={propose} key={p.current.id}>
+    {compliance ? <form className="card" onSubmit={propose} key={p.current.id}>
       <h2>Write a new version</h2>
       <p className="muted">Copy the clause numbers and limits from the Investment Policy. A different compliance officer must approve the version before it applies.</p>
       <table><thead><tr><th>Rule</th><th>Requirement</th><th>Policy clause</th><th>Threshold</th></tr></thead>

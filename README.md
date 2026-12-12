@@ -8,14 +8,15 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 - **Sign-in and roles:** maker, checker, compliance, viewer and admin. Viewers can open approved notes only.
 - **Evidence ledger:** values are stored as printed, with source, page, row and column. Every change is a new version.
-- **Documents:** upload a PDF, search it, and click a number to capture its value, row, column and scale. The server confirms the value is really at that place.
+- **Documents:** upload a PDF with its source owner, version and confidentiality, search it, and click a number to capture its value, row, column and scale. The server confirms the value is really at that place.
+- **Source confidence:** every value shows which source checks it passes, such as whether it matches the page and sits in the right year's column. Nothing is estimated.
 - **Scanned pages:** read on this machine (OCR) and always flagged for a check by eye.
 - **Overview:** shows what is done, what is left and who does the next step. Facts can be checked one after another, each beside its page.
 - **Find facts in tables:** reads known rows from financial tables on this machine, without AI. It skips standalone statements and part-year columns, and reports pages that show a different value. A person must verify every suggestion.
-- **AI suggestions (optional):** the AI points at a place on a page, and code reads the value from that place. A person must verify every suggestion. Documents marked Investment Policy or Exposure summary are never sent.
+- **AI suggestions (optional):** the AI points at a place on a page, and code reads the value from that place. A person must verify every suggestion. Only documents marked public can be sent.
 - **Conflicts:** record a second source for a fact. Equal values are linked, rounding differences need a confirmation, and anything that matters blocks the dependent checks until someone decides and says why.
 - **Calculations:** growth, margins, returns, valuation and anchor allocation, in exact decimal arithmetic.
-- **Policy checks:** seven rules and three exposure limits. A check with unsettled inputs is blocked, never passed. One compliance officer writes the rules and another approves them.
+- **Policy checks:** seven rules and three exposure limits, with the share of each limit used and the headroom. A check with unsettled inputs is blocked, never passed. One compliance officer writes the rules and another approves them.
 - **IC Note (Word):** every number comes from a fact, calculation or policy rule and carries a tag naming it. A typed number is flagged and stops submission. The recommendation is left to the authorised officer.
 - **IPO Working and exception report (Excel):** live formulas, citations, conflicts, open items and the full audit trail with old and new values.
 - **Scenarios:** what-if calculations on a copy of the data. They never change the appraisal.

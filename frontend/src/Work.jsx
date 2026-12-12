@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
 import { api } from "./api.js";
-import { Pill, when, words } from "./ui.jsx";
+import { Icon, Pill, when, words } from "./ui.jsx";
 
 export function OpenItems({ data, post, openAt, show, editable, busy }) {
   const open = data.conflicts.filter((c) => c.open), settled = data.conflicts.filter((c) => !c.open);
   const items = data.exceptions.filter((e) => e.kind !== "CONFLICT");
-  const group = (title, list) => list.length > 0 && <>
+  const group = (title, list) => list.length > 0 && <div className="card">
     <h2>{title} ({list.length})</h2>
     <table><thead><tr><th>Severity</th><th>Type</th><th>Detail</th></tr></thead>
       <tbody>{list.map((e, i) => {
@@ -13,10 +13,10 @@ export function OpenItems({ data, post, openAt, show, editable, busy }) {
         const linked = data.facts.some((f) => f.code === code && f.period === period);
         return <tr key={i}><td><Pill s={e.severity} /></td><td className="cap">{words(e.kind)}</td>
           <td>{linked ? <button onClick={() => show(code, period)}>{e.detail}</button> : e.detail}</td></tr>;
-      })}</tbody></table></>;
+      })}</tbody></table></div>;
   return <section>
     <h2>Sources that differ ({open.length})</h2>
-    {open.length === 0 && <p className="muted">None. To compare sources, open a fact and choose "Record another source".</p>}
+    {open.length === 0 && <p className="card muted">None. To compare sources, open a fact and choose "Record another source".</p>}
     {open.map((c) => <Conflict key={`${c.id} ${c.fact_id}`} c={c} post={post} openAt={openAt} editable={editable} busy={busy} />)}
     {settled.length > 0 && <details><summary>Settled or equal ({settled.length})</summary>
       {settled.map((c) => <p key={c.id}><b>{c.label}{c.period !== "-" && `, ${c.period}`}</b>: {c.resolution
@@ -104,7 +104,7 @@ export function Scenario({ base, data, run, busy }) {
     run(async () => { setR(null); setR(await api(`${base}/scenario`, f)); });
   };
   return <div className="home">
-    <section>
+    <section className="card">
       <p className="hypothetical">HYPOTHETICAL SCENARIO – NOT A RECOMMENDATION</p>
       {!r ? <p className="muted">Enter an amount, price and subscription to see how the checks would respond. This never changes the appraisal.</p> : <>
         <p className="big">Allotment {r.allotted}{r.shares && `, ${r.shares} shares`}</p>
@@ -138,7 +138,7 @@ export function Review({ base, data, user, post, busy }) {
   const send = async (path, extra) => { if (await post(path, { text, ...extra })) setText(""); };
   const older = data.files.filter((f) => f.version_no !== data.version_no || state !== "APPROVED");
   return <div className="split">
-    <section>
+    <section className="card">
       <p className="big">Version {data.version_no} <Pill s={state} /></p>
       {state === "DRAFT" && (blockers.length ? <p className="error">{blockers.length} items must be settled before submission. See Open items.</p>
         : <p className="ok">Nothing is stopping submission.</p>)}
@@ -154,7 +154,7 @@ export function Review({ base, data, user, post, busy }) {
               onClick={() => post("/confirm", { subject: i.subject, text: remarks[i.subject] ?? "" })}>Confirm</button></div>}
         </div>)}</>}
       <h2>Files</h2>
-      <div className="row">{FILES.map(([name, label]) => <a className="button" key={name} href={`/api${base}/files/${name}`}>{label}</a>)}</div>
+      <div className="files">{FILES.map(([name, label]) => <a className="button" key={name} href={`/api${base}/files/${name}`}><Icon n="download" />{label}</a>)}</div>
       <p className="muted">{state === "APPROVED" ? "These are the approved files, stored at approval." : "Marked as draft until a checker approves this version."}</p>
       {older.length > 0 && <details><summary>Earlier approved files</summary><div className="row">{older.map((f) =>
         <a className="button" key={`${f.version_no}${f.name}`} href={`/api${base}/files/${f.name}?version=${f.version_no}`}>v{f.version_no} {f.name}</a>)}</div></details>}
