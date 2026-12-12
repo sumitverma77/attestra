@@ -18,6 +18,8 @@ sh deploy/init.sh attestra.example.com
 docker compose up -d --build --wait
 ```
 
+While the repository is private, the server needs access to clone it: add a read-only deploy key under the repository's **Settings > Deploy keys**.
+
 `init.sh` writes `.env` with new secrets and prints the **setup code**. Open the address, enter the code and create the administrator. Nobody can do this without the code. Keep `.env` private and keep a copy somewhere safe.
 
 The test accounts option gives every role the administrator's password. Use it for a demo only, and choose a strong password. For real use, add each person under **People**.
