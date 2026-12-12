@@ -126,7 +126,8 @@ jobs:
       - name: Make this machine look like a new AWS server
         run: |
           sudo systemctl stop docker docker.socket containerd
-          sudo apt-get purge -y -q $(dpkg-query -W -f '${Package}\n' 'docker*' 'containerd*' 'moby*' 2>/dev/null) || true
+          mapfile -t old < <(dpkg-query -W -f '${Package}\n' 'docker*' 'containerd*' 'moby*' 2>/dev/null)
+          sudo apt-get purge -y -q "${old[@]}" || true
           sudo rm -rf /etc/docker /var/lib/docker
           sudo truncate -s 20G /disk.img
           sudo mkdir -p /dev/disk/by-id /fake
@@ -216,7 +217,7 @@ jobs:
       - name: Build and store the image
         env: { IMAGE: "${{ steps.infra.outputs.image }}" }
         run: |
-          if aws ecr describe-images --repository-name attestra --image-ids imageTag=$GITHUB_SHA > /dev/null 2>&1; then echo "Already stored"; exit; fi
+          if aws ecr describe-images --repository-name attestra --image-ids "imageTag=$GITHUB_SHA" > /dev/null 2>&1; then echo "Already stored"; exit; fi
           aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}"
           docker build -t "$IMAGE:$GITHUB_SHA" .
           docker push -q "$IMAGE:$GITHUB_SHA"
