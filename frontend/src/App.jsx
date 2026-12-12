@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PolicyPack, SignIn, Users } from "./Account.jsx";
+import { Password, PolicyPack, SignIn, Users } from "./Account.jsx";
 import { api } from "./api.js";
 import { Pill, when, words } from "./ui.jsx";
 import Viewer from "./Viewer.jsx";
@@ -84,13 +84,14 @@ export default function App() {
       <button className="brand" onClick={() => go("Appraisals")}>Attestra</button>
       {screens.map((x) => <button key={x} aria-current={!data && x === screen ? "page" : undefined} onClick={() => go(x)}>{x}</button>)}
       <span className="company">{data && <>{data.company} <Pill s={data.state} /></>}</span>
-      <span>{user.name} <span className="muted">({words(user.role)})</span></span>
+      <button title="Change password" onClick={() => go("Change password")}>{user.name} <span className="muted">({words(user.role)})</span></button>
       <button onClick={() => run(async () => { await api("/logout", {}); setData(null); setMe({ needs_setup: false, user: null }); })}>Sign out</button>
     </header>
     {data?.is_sample && <div className="banner">Sample data. This company is fictional and its numbers are made up.</div>}
     <main aria-busy={busy}>
       {error && <p className="error" role="alert">{error}</p>}
-      {!data ? screen === "People" ? <Users roles={meta?.roles ?? []} run={run} busy={busy} />
+      {!data ? screen === "People" ? <Users user={user} roles={meta?.roles ?? []} run={run} busy={busy} />
+        : screen === "Change password" ? <Password run={run} busy={busy} />
         : screen === "Policy rules" ? meta && <PolicyPack user={user} meta={meta} run={run} busy={busy} />
           : <Home list={list} user={user} open={open} busy={busy} /> : <>
         <nav>{TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined}

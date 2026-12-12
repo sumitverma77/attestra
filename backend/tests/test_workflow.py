@@ -128,6 +128,22 @@ def test_viewer_sees_approved_notes_only(people, ready):
     assert viewer.get(f"{base}/files/IPO_Working.xlsx").status_code == 403
 
 
+def test_password_change_and_reset_end_old_sessions(people):
+    maker, other, admin = people("maker"), people("nobody"), people("admin")
+    other.post("/api/login", json={"name": "maker", "password": "test-password"})
+    body = {"current": "wrong", "password": "brand-new-one"}
+    assert maker.post("/api/password", json=body).status_code == 422
+    assert maker.post("/api/password", json=body | {"current": "test-password", "password": "short"}).status_code == 422
+    assert maker.post("/api/password", json=body | {"current": "test-password"}).status_code == 200
+    assert maker.get("/api/appraisals").status_code == 200, "stays signed in here"
+    assert other.get("/api/appraisals").status_code == 401, "signed out elsewhere"
+    assert maker.post("/api/users/checker/password", json={"password": "long-enough"}).status_code == 403
+    assert admin.post("/api/users/admin/password", json={"password": "long-enough"}).status_code == 422
+    assert admin.post("/api/users/maker/password", json={"password": "reset-by-admin"}).status_code == 200
+    assert maker.get("/api/appraisals").status_code == 401
+    assert maker.post("/api/login", json={"name": "maker", "password": "reset-by-admin"}).status_code == 200
+
+
 # Policy versions
 
 def test_policy_needs_two_people_and_complete_rules(people):

@@ -24,7 +24,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 - The Investment Policy clauses and the issuer, annual and overall limits are not included. Compliance enters them under **Policy rules**. Nothing can be submitted until then.
 - NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
-- Serve it over HTTPS if other people connect to it. There is no password reset or single sign-on yet.
+- Serve it over HTTPS if other people connect to it. An admin can reset passwords. There is no single sign-on yet.
 - The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
 - AI suggestions have been tested with a stand-in service, not measured on real prospectuses.
 

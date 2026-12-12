@@ -47,6 +47,14 @@ class NewUser(SignIn):
     role: str
 
 
+class NewPassword(BaseModel):
+    password: str = Field(max_length=200)
+
+
+class ChangePassword(NewPassword):
+    current: str = Field(max_length=200)
+
+
 class NewAppraisal(BaseModel):
     company: str = Field(min_length=1, max_length=200, pattern=r"\S")
     latest_fy: int = Field(ge=2000, le=2100)
@@ -275,6 +283,20 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.post("/api/users", status_code=201)
     def add_user(body: NewUser, s: Db, who: Admin):
         auth.add_user(s, body.name, body.role, body.password)
+        s.commit()
+        return users(s, who)
+
+    @app.post("/api/password")
+    def change_password(body: ChangePassword, s: Db, user: Anyone, request: Request):
+        auth.sign_in(s, user.name, body.current)  # refuses, and counts, a wrong current password
+        auth.set_password(s, user.name, body.password)
+        return start(s, request, user.name, body.password)
+
+    @app.post("/api/users/{name}/password")
+    def reset_password(name: str, body: NewPassword, s: Db, who: Admin):
+        if name == who:
+            raise ledger.LedgerError("Use Change password for your own account.")
+        auth.set_password(s, name, body.password)
         s.commit()
         return users(s, who)
 

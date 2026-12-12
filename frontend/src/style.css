@@ -85,6 +85,7 @@ i.E { --c: var(--blue); } i.C { --c: #4fd1b5; } i.AI { --c: #d6b4fe; }
 .unit { display: flex; align-items: center; gap: .4rem; white-space: nowrap; }
 .cap { text-transform: capitalize; } td button { text-align: left; }
 .list .button { display: block; }
+.home td form { background: none; border: 0; padding: 0; margin: 0; } .home td { vertical-align: middle; }
 @media (max-width: 900px) {
   .reading aside { order: 1; } .paper { height: 60vh; } .toolbar form { margin-left: 0; }
   .split, .home { grid-template-columns: minmax(0, 1fr); }

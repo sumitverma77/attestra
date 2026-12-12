@@ -4,7 +4,7 @@ import hmac
 import secrets
 import time
 
-from sqlalchemy import Float, String, func, select
+from sqlalchemy import Float, String, delete, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .ledger import Base, LedgerError, now
@@ -36,18 +36,32 @@ def _scrypt(password: str, salt: str) -> str:
     return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex()
 
 
+def _hashed(password: str) -> str:
+    if len(password) < 8:
+        raise LedgerError("Use a password of at least 8 characters.")
+    salt = secrets.token_hex(16)
+    return f"{salt}${_scrypt(password, salt)}"
+
+
+def set_password(s, name: str, password: str):
+    """Also signs the person out everywhere, so an old session cannot outlive the password."""
+    user = s.get(User, name)
+    if not user:
+        raise LedgerError("No such user.")
+    user.password = _hashed(password)
+    s.execute(delete(Login).where(Login.name == name))
+    _failures.pop(name, None)
+
+
 def add_user(s, name: str, role: str, password: str) -> User:
     name = name.strip().lower()
     if not name.replace(".", "").replace("-", "").isalnum() or len(name) > 40:
         raise LedgerError("A user name may use letters, digits, dots and hyphens, up to 40 characters.")
     if role not in ROLES:
         raise LedgerError(f"Unknown role '{role}'.")
-    if len(password) < 8:
-        raise LedgerError("Use a password of at least 8 characters.")
     if s.get(User, name):
         raise LedgerError(f"There is already a user called '{name}'.")
-    salt = secrets.token_hex(16)
-    user = User(name=name, role=role, password=f"{salt}${_scrypt(password, salt)}", created_at=now())
+    user = User(name=name, role=role, password=_hashed(password), created_at=now())
     s.add(user)
     s.flush()
     return user

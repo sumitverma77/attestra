@@ -20,7 +20,8 @@ export function SignIn({ setup, run, done, busy }) {
   </form>;
 }
 
-export function Users({ roles, run, busy }) {
+export function Users({ user, roles, run, busy }) {
+  const [reset, setReset] = useState("");
   const [list, setList] = useState([]);
   useEffect(() => { run(async () => setList(await api("/users"))); }, []);
   const add = (e) => {
@@ -30,8 +31,11 @@ export function Users({ roles, run, busy }) {
   return <div className="home">
     <section>
       <h1>People</h1>
-      <table><thead><tr><th>User name</th><th>Role</th></tr></thead>
-        <tbody>{list.map((u) => <tr key={u.name}><td>{u.name}</td><td>{words(u.role)}</td></tr>)}</tbody></table>
+      <table><thead><tr><th>User name</th><th>Role</th><th>New password</th></tr></thead>
+        <tbody>{list.map((u) => <tr key={u.name}><td>{u.name}</td><td>{words(u.role)}</td><td>{u.name !== user.name &&
+          <form className="row" onSubmit={(e) => { const f = fields(e), form = e.target; run(async () => { setList(await api(`/users/${u.name}/password`, f)); form.reset(); setReset(u.name); }); }}>
+            <input name="password" type="password" aria-label={`New password for ${u.name}`} required minLength="8" maxLength="200" autoComplete="new-password" />
+            <button disabled={busy}>Reset</button>{reset === u.name && <span className="ok">Done</span>}</form>}</td></tr>)}</tbody></table>
     </section>
     <form onSubmit={add}>
       <h2>Add a person</h2>
@@ -41,6 +45,22 @@ export function Users({ roles, run, busy }) {
       <button className="primary" disabled={busy}>Add</button>
     </form>
   </div>;
+}
+
+export function Password({ run, busy }) {
+  const [done, setDone] = useState(false);
+  const submit = (e) => {
+    const f = fields(e), form = e.target;
+    setDone(false);
+    run(async () => { await api("/password", f); form.reset(); setDone(true); });
+  };
+  return <form className="signin panel" onSubmit={submit}>
+    <h1>Change password</h1>
+    <label>Current password<input name="current" type="password" required maxLength="200" autoComplete="current-password" /></label>
+    <label>New password<input name="password" type="password" required minLength="8" maxLength="200" autoComplete="new-password" /></label>
+    <button className="primary" disabled={busy}>Change password</button>
+    {done && <p className="ok" role="status">Password changed. Other devices are signed out.</p>}
+  </form>;
 }
 
 const PERCENT = ["R4", "R5", "R7"], CRORE = 10000000;
