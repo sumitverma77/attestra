@@ -2,28 +2,31 @@
 
 Evidence-backed IPO appraisal. Every number in the working traces to a verified source, and policy checks use verified facts only.
 
-**Status:** early build. Uses a fictional sample company. No real issuer data is included.
+**Status:** working prototype. It ships with a fictional sample company. No real issuer data is included, and no accuracy or time-saving figures have been measured.
 
 ## What works
 
+- **Sign-in and roles:** maker, checker, compliance, viewer and admin. Viewers can open approved notes only.
 - **Evidence ledger:** values are stored as printed, with source, page, row and column. Every change is a new version.
-- **Documents:** upload a PDF, search it, and click a number to capture its value, row, column and scale. The server confirms the value is really at that place, and the place is highlighted whenever the fact is opened.
-- **Wrong-column warnings:** a figure taken from another year or a part-year column is flagged.
-- **Verification:** unverified or rejected facts never reach a calculation or policy check.
-- **Calculations:** growth, margins, returns and valuation at both ends of the price band, in exact decimal arithmetic.
-- **Policy checks:** seven rules and three exposure limits. A check with unsettled inputs is blocked, never passed.
-- **IPO Working:** an Excel file with live formulas and citations.
-- **Audit trail:** hash-chained events.
+- **Documents:** upload a PDF, search it, and click a number to capture its value, row, column and scale. The server confirms the value is really at that place.
+- **Scanned pages:** read on this machine (OCR) and always flagged for a check by eye.
+- **AI suggestions (optional):** the AI points at a place on a page, and code reads the value from that place. A person must verify every suggestion. Documents marked Investment Policy or Exposure summary are never sent.
+- **Conflicts:** record a second source for a fact. Equal values are linked, rounding differences need a confirmation, and anything that matters blocks the dependent checks until someone decides and says why.
+- **Calculations:** growth, margins, returns, valuation and anchor allocation, in exact decimal arithmetic.
+- **Policy checks:** seven rules and three exposure limits. A check with unsettled inputs is blocked, never passed. One compliance officer writes the rules and another approves them.
+- **IC Note (Word):** every number comes from a fact, calculation or policy rule and carries a tag naming it. A typed number is flagged and stops submission. The recommendation is left to the authorised officer.
+- **IPO Working and exception report (Excel):** live formulas, citations, conflicts, open items and the full audit trail with old and new values.
+- **Scenarios:** what-if calculations on a copy of the data. They never change the appraisal.
+- **Maker-checker:** submission is refused while anything critical is open. The checker confirms each sensitive item, and nobody can approve a version they edited. Approved files are stored and never change.
+- **Audit trail:** hash-chained events. Altering one breaks the chain.
 
-## Not built yet
+## Before real use
 
-- OCR. Scanned pages can be linked, but their values must be typed and checked by eye
-- AI-assisted extraction
-- Conflict resolution between sources
-- IC Note, submission and maker-checker approval
-- Login. The "Acting as" menu is a stand-in, so do not put this on a network or enter confidential data.
-
-Policy clause references and the issuer, annual and overall limits are empty until the bank's Investment Policy extract is available. They are edited in `backend/attestra/policy_pack.json`.
+- The Investment Policy clauses and the issuer, annual and overall limits are not included. Compliance enters them under **Policy rules**. Nothing can be submitted until then.
+- NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
+- Serve it over HTTPS if other people connect to it. There is no password reset or single sign-on yet.
+- The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
+- AI suggestions have been tested with a stand-in service, not measured on real prospectuses.
 
 ## Limits of page reading
 
@@ -44,7 +47,25 @@ npm --prefix frontend run build
 uvicorn --factory attestra.api:create_app
 ```
 
-Open http://127.0.0.1:8000 and choose **Create sample appraisal**.
+Open http://127.0.0.1:8000. The first visit sets up the administrator account. Tick the test accounts box to try every role.
+
+### Try the whole flow
+
+1. Sign in as `compliance1`, open **Policy rules**, fill in the clauses and limits, and save.
+2. Sign in as `compliance2` and approve that version.
+3. Sign in as `maker` and choose **Create sample appraisal**. Verify the FY2026 profit, then add and verify the proposed application amount.
+4. Submit it under **Review**.
+5. Sign in as `checker`, confirm each item and approve. Download the files.
+
+### AI suggestions
+
+Optional. The app uses the Claude API with your own account:
+
+```
+ant auth login     # or set ANTHROPIC_API_KEY
+```
+
+Then start the app. The default model is `claude-opus-5-5`; set `ATTESTRA_AI_MODEL` to change it. If the model declines a request, the API may retry it on a fallback model.
 
 Data goes to a local SQLite file. For PostgreSQL, set `DATABASE_URL=postgresql+psycopg://user:password@host/dbname`.
 
