@@ -1,6 +1,7 @@
 """Accounts, passwords and sign-in sessions."""
 import hashlib
 import hmac
+import os
 import secrets
 import time
 
@@ -71,9 +72,20 @@ def needs_setup(s) -> bool:
     return s.scalar(select(func.count()).select_from(User)) == 0
 
 
-def setup(s, name: str, password: str, test_accounts: bool) -> User:
+def needs_code() -> bool:
+    """On a server, the first visitor could be anyone. Only the person who installed it knows the code."""
+    return bool(os.environ.get("ATTESTRA_SETUP_CODE") or os.environ.get("ATTESTRA_SERVER"))
+
+
+def setup(s, name: str, password: str, test_accounts: bool, code: str = "") -> User:
     if not needs_setup(s):
         raise LedgerError("Accounts are already set up.")
+    if needs_code():
+        expected = os.environ.get("ATTESTRA_SETUP_CODE", "")
+        if len(expected) < 16:
+            raise LedgerError("Setup is locked. Set ATTESTRA_SETUP_CODE on the server to at least 16 characters and restart it.")
+        if not hmac.compare_digest(code.strip().encode(), expected.encode()):
+            raise LedgerError("That is not the setup code of this server.")
     admin = add_user(s, name, "ADMIN", password)
     if test_accounts:
         add_test_accounts(s, password)

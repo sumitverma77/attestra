@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -136,7 +137,9 @@ def _append_only(session, *_):
 
 
 def make_engine(url: str | None = None):
-    engine = create_engine(url or os.environ.get("DATABASE_URL", "sqlite:///attestra.db"))
+    url = url or os.environ.get("DATABASE_URL") or "sqlite:///attestra.db"
+    url = re.sub(r"^postgres(?:ql)?://", "postgresql+psycopg://", url)  # the form most hosts hand out
+    engine = create_engine(url, pool_pre_ping=True)
     if engine.dialect.name == "sqlite":
         event.listen(engine, "connect", lambda c, _: c.execute("PRAGMA foreign_keys=ON"))
     Base.metadata.create_all(engine)

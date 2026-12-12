@@ -1,0 +1,58 @@
+# Attestra on one server: HTTPS proxy, app, PostgreSQL and daily backups. Run `sh deploy/init.sh <address>` first.
+services:
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?run deploy/init.sh first}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      app: { condition: service_healthy }
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://attestra:${DB_PASSWORD:?run deploy/init.sh first}@db/attestra
+      ATTESTRA_SETUP_CODE: ${ATTESTRA_SETUP_CODE:?run deploy/init.sh first}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: attestra
+      POSTGRES_DB: attestra
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "attestra"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    init: true
+    command: ["sh", "/backup.sh", "daily"]
+    environment:
+      PGHOST: db
+      PGUSER: attestra
+      PGDATABASE: attestra
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  database:
+  certificates:

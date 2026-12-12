@@ -84,7 +84,7 @@ export default function App() {
     <div className="pitch"><Brand /><h1>Every number, attested.</h1><p>IPO appraisals for the Debt Capital Markets team, from offer document to committee note.</p>
       <ul><li><Icon n="file" />Figures linked to their page in the source</li><li><Icon n="shield" />Investment Policy limits tested, with headroom</li><li><Icon n="people" />People verify, decide and approve</li></ul></div>
     <main>{error && <p className="alert" role="alert">{error}</p>}
-      {me && <SignIn setup={me.needs_setup} run={run} done={start} busy={busy} />}</main></div>;
+      {me && <SignIn setup={me.needs_setup} code={me.needs_code} run={run} done={start} busy={busy} />}</main></div>;
 
   const editable = user.role === "MAKER" && data?.state === "DRAFT";
   const selected = data?.facts.find((f) => `${f.code} ${f.period}` === slot);

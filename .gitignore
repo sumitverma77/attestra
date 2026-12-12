@@ -12,3 +12,4 @@ dist/
 /documents/
 *.pdf
 .claude/
+/backups/

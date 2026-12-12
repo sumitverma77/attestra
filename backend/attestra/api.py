@@ -41,6 +41,7 @@ class SignIn(BaseModel):
 
 class Setup(SignIn):
     test_accounts: bool = False
+    code: str = Field("", max_length=200)
 
 
 class NewUser(SignIn):
@@ -275,11 +276,11 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.get("/api/me")
     def me(s: Db, attestra_session: Annotated[str | None, Cookie()] = None):
         user = auth.who(s, attestra_session)
-        return {"needs_setup": auth.needs_setup(s), "user": {"name": user.name, "role": user.role} if user else None}
+        return {"needs_setup": auth.needs_setup(s), "needs_code": auth.needs_code(), "user": {"name": user.name, "role": user.role} if user else None}
 
     @app.post("/api/setup", status_code=201)
     def setup(body: Setup, s: Db, request: Request):
-        admin = auth.setup(s, body.name, body.password, body.test_accounts)
+        admin = auth.setup(s, body.name, body.password, body.test_accounts, body.code)
         return start(s, request, admin.name, body.password)
 
     @app.post("/api/login")

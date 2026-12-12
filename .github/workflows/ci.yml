@@ -31,3 +31,30 @@ jobs:
         with: { node-version: "22" }
       - run: npm ci
       - run: npm run build
+  deployment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh deploy/init.sh localhost > /dev/null
+      - name: Build and start everything
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Use it over HTTPS
+        run: python3 deploy/smoke.py first
+      - name: Scanned pages can be read
+        run: docker compose exec -T app python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR()"
+      - name: Back up, lose the database, restore
+        run: |
+          docker compose exec -T backup sh /backup.sh
+          docker compose stop app
+          docker compose exec -T db dropdb -U attestra --force attestra
+          docker compose exec -T db createdb -U attestra attestra
+          docker compose exec -T backup sh -c 'pg_restore -d attestra "$(ls -t /backups/*.dump | head -1)"'
+          docker compose up -d --wait
+          python3 deploy/smoke.py again
+      - name: Data survives a full restart
+        run: |
+          docker compose down
+          docker compose up -d --wait
+          python3 deploy/smoke.py again
+      - if: failure()
+        run: docker compose ps; docker compose logs --tail 60

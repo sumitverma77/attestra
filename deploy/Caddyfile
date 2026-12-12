@@ -1,0 +1,15 @@
+# Gets and renews the HTTPS certificate by itself when SITE_ADDRESS is a public domain name
+{$SITE_ADDRESS} {
+	encode gzip
+	request_body {
+		max_size 90MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+	reverse_proxy app:8000
+}
