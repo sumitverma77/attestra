@@ -28,11 +28,13 @@ ALIASES = {
     "PRICE.LOWER": ["floor price"], "PRICE.UPPER": ["cap price"],
 }
 _ENUMERATOR = re.compile(r"^(?:[ivxl]+|[a-z]|\d+)\s*[.)]\s*|^\((?:[ivxl]+|[a-z]|\d+)\)\s*", re.I)
+_FORMULA = re.compile(r"\((?:[ivxl]+|[a-z]|\d+)(?:\s*[-–+=/]\s*(?:[ivxl]+|[a-z]|\d+))*\)\s*$|\(?\b(?:refer(?: to)? )?notes?(?: no\.?)?\s*$", re.I)
 _BAND = re.compile(r"price band\W.{0,60}?(?:₹|rs\.?|`)?\s*<(\d+)>\s*(?:/-)?\s*(?:per equity share\s*)?(?:to|-|–)\s*(?:₹|rs\.?|`)?\s*<(\d+)>", re.I)
 
 
 def _label(text: str) -> str:
     text = _ENUMERATOR.sub("", text.strip().lower().replace("amortization", "amortisation"))
+    text = _FORMULA.sub("", text.strip())  # 'Total income (I + II)', 'Finance costs (Refer Note'
     return " ".join(re.sub(r"[^a-z ]+", " ", text.replace("&", " and ")).split())
 
 
@@ -63,13 +65,38 @@ def _number(words, index):
         return None
 
 
+def _first_value(row):
+    return next((k for k, (_, w) in enumerate(row) if re.search(r"\d", w.text) and pages._VALUE.match(w.text)
+                 and (k or w.x0 > 0.3)), None)
+
+
+def _words_only(rows, n, beside) -> str:
+    """A line of text with no values, printed close to this row. It may be the rest of a wrapped label."""
+    if not 0 <= n < len(rows) or _first_value(rows[n]) is not None or rows[n][0][1].x0 > 0.3:
+        return ""
+    here, there = beside[0][1], rows[n][0][1]
+    return " ".join(w.text for _, w in rows[n]) if abs(here.mid[1] - there.mid[1]) < (here.y1 - here.y0) * 1.6 else ""
+
+
+def _row_label(rows, n, first) -> str:
+    """The whole label, including the part on the line above or below. A continued line starts in lower case."""
+    row = rows[n]
+    label = " ".join(w.text for _, w in row[:first]).rstrip("(-₹` ")
+    above, below = _words_only(rows, n - 1, row), _words_only(rows, n + 1, row)
+    if not label:  # the values sit between the two lines of the label
+        return f"{above} {below}" if above and below[:1].islower() else ""
+    if above and label[0].islower():
+        label = f"{above} {label}"
+    return f"{label} {below}" if below[:1].islower() else label
+
+
 def _in_page(words, number, labels, periods) -> list[Found]:
-    found = []
-    for row in _rows(words):
-        first = next((k for k, (_, w) in enumerate(row) if k and re.search(r"\d", w.text) and pages._VALUE.match(w.text)), None)
+    found, rows = [], _rows(words)
+    for n, row in enumerate(rows):
+        first = _first_value(row)
         if first is None:
             continue
-        code = labels.get(_label(" ".join(w.text for _, w in row[:first]).rstrip("(-₹` ")))
+        code = labels.get(_label(_row_label(rows, n, first)))
         values = [i for i, w in row[first:] if re.search(r"\d", w.text) and pages._VALUE.match(w.text) and "%" not in w.text]
         if not code or not values:
             continue

@@ -22,9 +22,10 @@ _VALUE = re.compile(r"^[(\-−–]*(?:₹|`|Rs\.?)?[\d,]*\d(?:\.\d+)?%?\)?$|^[-�
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
 _YEAR_RANGE = re.compile(r"(?<!\d)((?:19|20)\d\d)\s*[-–/]\s*(\d\d)(?!\d)")
 _SHORT_FY = re.compile(r"\bFY\s*'?(\d\d)(?!\d)", re.I)
-_SCALE = re.compile(r"\bin\s+(?:₹|`|Rs\.?|INR|Rupees|Indian Rupees)?\s*(lakhs?|lacs?|millions?|crores?)\b", re.I)
+_SCALE = re.compile(r"(?:\bin\s+(?:₹|`|Rs\.?|INR|Rupees|Indian Rupees)?|₹|`|\bRs\.?|\bINR)\s*(lakhs?|lacs?|millions?|mn|crores?)\b", re.I)
+_HEADER_LINE = re.compile(r"\b(?:ended|ending|as (?:at|of|on)|for the|fiscals?|financial|period|years?|march)\b", re.I)
 _MONTH = re.compile(r"\b(Jan|Feb|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bmonths?\b|\bquarter\b", re.I)
-_SCALE_NAMES = {"la": "LAKH", "mi": "MILLION", "cr": "CRORE"}
+_SCALE_NAMES = {"la": "LAKH", "mi": "MILLION", "mn": "MILLION", "cr": "CRORE"}
 
 
 class PageError(ValueError):
@@ -180,7 +181,29 @@ def _header(words, chosen) -> str:
         i -= 1
     while j + 1 < len(row) and row[j + 1].x0 - row[j].x1 < gap and re.match(r"^[-–/(\d]", row[j + 1].text):
         j += 1
-    return _text(row[i:j + 1])
+    return _above(words, anchor, _text(row[i:j + 1]))
+
+
+def _above(words, year: Word, header: str) -> str:
+    """Add header lines stacked over the year, such as 'Nine months ended December 31,' above '2025'."""
+    current, reach = year, year.x1 - year.x0
+    for _ in range(3):
+        height = current.y1 - current.y0
+        lines = [w for w in words if height * 0.5 < current.mid[1] - w.mid[1] < height * 2.2]
+        if not lines:
+            break
+        phrases = []
+        for w in _row(words, max(lines, key=lambda w: w.mid[1])):
+            if phrases and w.x0 - phrases[-1][-1].x1 < height * 0.8:
+                phrases[-1].append(w)
+            else:
+                phrases.append([w])
+        over = [p for p in phrases if p[0].x0 < year.x1 + reach and p[-1].x1 > year.x0 - reach]
+        part = min(over, key=lambda p: abs((p[0].x0 + p[-1].x1) / 2 - year.mid[0]), default=None)
+        if not part or not (_MONTH.search(_text(part)) or _HEADER_LINE.search(_text(part))):
+            break
+        header, current = f"{_text(part)} {header}", part[0]
+    return header
 
 
 def pick(words: list[Word], box) -> dict:

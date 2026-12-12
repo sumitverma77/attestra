@@ -73,3 +73,45 @@ def test_test_accounts_can_be_added_later(people):
     admin = people("admin")
     assert admin.post("/api/users/test-accounts", json={"password": "long-enough"}).status_code == 422, "all exist"
     assert people("maker").post("/api/users/test-accounts", json={"password": "long-enough"}).status_code == 403
+
+
+HEAD = [(50, 50, "Restated Consolidated Statement"), (50, 70, "(Rs. million)")]
+YEARS = [(300, 100, "2026"), (390, 100, "2025")]
+
+
+def facts(client, items):
+    v = view(run(client, make(HEAD + items)), 200)["appraisal"]
+    return {(f["code"], f["period"]): f["current"]["raw"] for f in v["facts"] if f["current"]}
+
+
+def test_part_year_header_on_the_line_above_is_not_a_full_year(client):
+    got = facts(client, [(270, 86, "Nine months ended"), (385, 86, "Fiscal"), *YEARS,
+                         (50, 130, "Other income"), (300, 130, "75.00"), (390, 130, "90.00")])
+    assert got == {("FIN.OTHER_INCOME", "FY2025"): "90.00"}
+
+
+def test_stacked_full_year_header_is_read(client):
+    got = facts(client, [(265, 72 + 14, "March 31,"), (370, 86, "March 31,"), *YEARS,
+                         (50, 130, "Total equity (A)"), (300, 130, "75.00"), (390, 130, "90.00")])
+    assert got == {("FIN.TOTAL_EQUITY", "FY2026"): "75.00", ("FIN.TOTAL_EQUITY", "FY2025"): "90.00"}
+
+
+@pytest.mark.parametrize("label", [
+    [(50, 130, "Depreciation and"), (50, 143, "amortisation expense")],   # values on the first line
+    [(50, 117, "Depreciation and"), (50, 130, "amortisation expense")],   # values on the last line
+    [(50, 123, "Depreciation and"), (50, 137, "amortisation expense")]])  # values between the lines
+def test_wrapped_labels(client, label):
+    got = facts(client, YEARS + label + [(300, 130, "200.00"), (390, 130, "180.00")])
+    assert got == {("FIN.DA", "FY2026"): "200.00", ("FIN.DA", "FY2025"): "180.00"}
+
+
+def test_a_wrapped_label_is_not_cut_short(client):
+    got = facts(client, YEARS + [(50, 130, "Profit for the year"), (300, 130, "590.00"), (390, 130, "480.00"),
+                                 (50, 143, "attributable to owners")])
+    assert got == {}
+
+
+@pytest.mark.parametrize("label", ["Profit before tax (III - IV)", "V. Profit before tax (III+IV)", "Profit before tax (Refer Note 12)"])
+def test_formula_and_note_references_in_labels(client, label):
+    got = facts(client, YEARS + [(50, 130, label), (300, 130, "200.00"), (390, 130, "180.00")])
+    assert got == {("FIN.PBT", "FY2026"): "200.00", ("FIN.PBT", "FY2025"): "180.00"}
