@@ -28,7 +28,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 - The Investment Policy clauses and the issuer, annual and overall limits are not included. Compliance enters them under **Policy rules**. Nothing can be submitted until then.
 - NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
-- To let other people connect, follow [docs/deploy.md](docs/deploy.md). It sets up HTTPS, PostgreSQL, backups and a code that protects first-time setup. An admin can reset passwords. There is no single sign-on yet.
+- To let other people connect, follow [docs/deploy.md](docs/deploy.md), or [docs/aws.md](docs/aws.md) for AWS with Terraform and a release pipeline. It sets up HTTPS, PostgreSQL, backups and a code that protects first-time setup. An admin can reset passwords. There is no single sign-on yet.
 - The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
 - AI suggestions have been tested with a stand-in service only. The table reader was measured on three real prospectuses it had never seen (the three newest on SEBI's list on 12 December 2026: two manufacturers and one lender). Of 81 yearly figures it got 75 right (93%), 0 wrong, and left 6 blank. After fixes it gets 78 right on those same files, but only the first score is a fair measure. The last 3 are a total that the prospectus never prints, so the reader points to its two parts. The sample is small, and it covers only nine financial items, not prices, promoter holdings or text such as risks.
 

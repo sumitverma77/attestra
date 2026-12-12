@@ -13,3 +13,7 @@ dist/
 *.pdf
 .claude/
 /backups/
+.terraform/
+*.tfstate*
+*.tfvars
+/infra/plan

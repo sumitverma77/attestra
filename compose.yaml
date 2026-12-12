@@ -13,6 +13,7 @@ services:
       app: { condition: service_healthy }
 
   app:
+    image: ${APP_IMAGE:-attestra}
     build: .
     restart: unless-stopped
     environment:
