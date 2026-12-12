@@ -199,3 +199,42 @@ def test_years_printed_on_different_lines(client):
             *line(150, "Revenue from operations", "11.00", "50.00", "40.00", "30.00", xs=(315, 375, 445, 512))]
     v = view(run(client, make(page)), 200)["appraisal"]
     assert raws(v, "FIN.REV_OPS") == {"FY2026": "50.00", "FY2025": "40.00", "FY2024": "30.00"}
+
+
+@pytest.mark.parametrize("who, told", [("Our Company", True), ("The members of our Promoter Group", False)])
+def test_only_the_company_itself_getting_no_proceeds_is_reported(client, who, told):
+    r = view(run(client, make([(50, 60, f"{who} will not receive any proceeds from the Offer.")])), 200)
+    assert any("no proceeds" in n for n in r["summary"]["skipped"]) == told
+
+
+def test_proceeds_of_the_offer_for_sale_are_not_the_whole_offer(client):
+    r = view(run(client, make([(50, 60, "Our Company will not receive any proceeds from the Offer for Sale.")])), 200)
+    assert not any("no proceeds" in n for n in r["summary"]["skipped"])
+
+
+def test_footnote_mark_joined_to_the_words(client):
+    page = [(50, 60, "Offer for Sale(2)"), (260, 60, "Up to 12,34,567 Equity Shares of face value of Rs. 10 each")]
+    assert fact(view(run(client, make(page)), 200)["appraisal"], "ISSUE.OFS_SHARES", "-")["raw"] == "12,34,567"
+
+
+THREE = [(50, 55, "(Rs. in million)"), (360, 100, "Fiscal 2026"), (430, 100, "Fiscal 2025"), (500, 100, "Fiscal 2024")]
+
+
+@pytest.mark.parametrize("label", ["Restated Profit for the period / year after tax [A]", "PROFIT/(LOSS) FOR THE PERIOD"])
+def test_other_wordings_of_profit(client, label):
+    page = [(50, 40, "Restated Statement of Profit and Loss"), *THREE,
+            *line(130, label, "5.00", "4.00", "(3.00)", xs=(360, 430, 500)),
+            *line(150, "Depreciation and amortisation", "31", "March", "2025", xs=(360, 430, 500))]
+    r = view(run(client, make(page)), 200)
+    assert raws(r["appraisal"], "FIN.PAT") == {"FY2026": "5.00", "FY2025": "4.00", "FY2024": "(3.00)"}
+    assert raws(r["appraisal"], "FIN.DA") == {}
+
+
+def test_borrowings_in_two_parts_are_pointed_out_but_not_added_up(client):
+    xs = (360, 430, 500)
+    page = [(50, 40, "Restated Statement of Assets and Liabilities"), *THREE,
+            *line(130, "(i) Borrowings", "5.00", "4.00", "3.00", xs=xs), *line(170, "(i) Borrowings", "0.50", "0.40", "0.30", xs=xs)]
+    r = view(run(client, make(page)), 200)
+    assert raws(r["appraisal"], "FIN.BORROWINGS") == {}
+    told = [n for n in r["summary"]["skipped"] if "two parts" in n]
+    assert len(told) == 1 and "FY2026 5.00 and 0.50" in told[0]

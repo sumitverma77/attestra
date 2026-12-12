@@ -18,11 +18,9 @@ ALIASES = {
     "FIN.FIN_COST": ["finance costs", "finance cost"],
     "FIN.DA": ["depreciation and amortisation", "depreciation and amortisation expense",
                "depreciation and amortisation expenses"],
-    "FIN.PAT": ["profit for the year", "profit loss for the year", "profit after tax", "restated profit for the year",
-                "restated profit loss for the year", "profit for the period year", "profit for the year period",
-                "profit loss for the period year", "profit loss for the year period", "restated profit after tax",
-                "restated profit for the year net of tax", "restated profit loss for the year net of tax",
-                "restated profit loss for the period year net of tax", "profit for the year net of tax"],
+    "FIN.PAT": ["profit after tax", "restated profit after tax",
+                *(f"{restated}{profit} for the {time}{tax}" for restated in ("", "restated ") for profit in ("profit", "profit loss")
+                  for time in ("year", "period", "period year", "year period") for tax in ("", " net of tax", " after tax"))],
     "FIN.TOTAL_EQUITY": ["total equity"],
     "FIN.BORROWINGS": ["total borrowings"],
     "FIN.CASH": ["cash and cash equivalents"],
@@ -34,13 +32,15 @@ COMPARE = {"cash and cash equivalents at the end of the year": "FIN.CASH",
            "cash and cash equivalents at the end of the year period": "FIN.CASH",
            "cash and cash equivalents at the end of the period year": "FIN.CASH",
            "cash and cash equivalents at end of the year": "FIN.CASH"}
+# The two parts of total borrowings. Added up in a note only: a fact must be one figure that is printed on a page.
+PARTS = {"borrowings", "non current borrowings", "current borrowings", "long term borrowings", "short term borrowings"}
 _ENUMERATOR = re.compile(r"^(?:[ivxl]+|[a-z]|\d+)\s*[.)]\s*|^\((?:[ivxl]+|[a-z]|\d+)\)\s*", re.I)
 _FORMULA = re.compile(r"\((?:[ivxl]+|[a-z]|\d+)(?:\s*[-–+=/]\s*(?:[ivxl]+|[a-z]|\d+))*\)\s*$|\(?\b(?:refer(?: to)? )?notes?(?: no\.?)?\s*$", re.I)
 _BAND = re.compile(r"price band\W.{0,60}?(?:₹|rs\.?|`)?\s*<(\d+)>\s*(?:/-)?\s*(?:per equity share\s*)?(?:to|-|–)\s*(?:₹|rs\.?|`)?\s*<(\d+)>", re.I)
 
 _PRE_ISSUE = re.compile(r"equity shares outstanding (?:prior to|before)(?: and after)? the (?:offer|issue)\b[^<]{0,90}<(\d+)> equity shares", re.I)
-_OFS = re.compile(r"offer for sale(?: <\d+>)* up to <(\d+)> equity shares", re.I)
-_NO_PROCEEDS = re.compile(r"not receive any (?:portion of the )?proceeds (?:from|of) the (?:offer|issue)(?! for sale)\b", re.I)
+_OFS = re.compile(r"offer for (?:sale|<\d+>)(?: <\d+>)* up to <(\d+)> equity shares", re.I)
+_NO_PROCEEDS = re.compile(r"our company (?:will|shall) not receive any (?:portion of the )?proceeds (?:from|of) the (?:offer|issue)(?! for sale)\b", re.I)
 # The statement itself comes before notes, ratios and reconciliations that repeat or adjust its figures
 _STATEMENTS = {**dict.fromkeys(("FIN.REV_OPS", "FIN.OTHER_INCOME", "FIN.PBT", "FIN.FIN_COST", "FIN.DA", "FIN.PAT"),
                                re.compile(r"statement of profit (?:and|&) loss|profit (?:and|&) loss (?:account|statement)")),
@@ -50,6 +50,7 @@ _STATEMENTS = {**dict.fromkeys(("FIN.REV_OPS", "FIN.OTHER_INCOME", "FIN.PBT", "F
 
 def _label(text: str) -> str:
     text = _ENUMERATOR.sub("", text.strip().lower().replace("amortization", "amortisation"))
+    text = re.sub(r"\[[a-z]\]\s*$", "", text)  # 'Profit after tax [A]'
     text = _FORMULA.sub("", text.strip())  # 'Total income (I + II)', 'Finance costs (Refer Note'
     return " ".join(re.sub(r"[^a-z ]+", " ", text.replace("&", " and ")).split())
 
@@ -113,9 +114,11 @@ def _in_page(words, number, labels, periods) -> list[Found]:
         if first is None:
             continue
         label = _label(_row_label(rows, n, first))
-        code = labels.get(label) or (COMPARE.get(label) if "FIN.CASH" in labels.values() else None)
+        code = labels.get(label)
+        if not code and "FIN.CASH" in labels.values():
+            code = COMPARE.get(label) or ("FIN.BORROWINGS" if label in PARTS else None)
         values = [i for i, w in row[first:] if re.search(r"\d", w.text) and pages._VALUE.match(w.text) and "%" not in w.text]
-        if not code or not values:
+        if not code or not values or any(re.fullmatch(r"(?:19|20)\d\d", words[i].text) for i in values):  # a year in a sentence
             continue
         if not FIELDS[code].yearly:
             if len(values) == 1:
@@ -127,7 +130,7 @@ def _in_page(words, number, labels, periods) -> list[Found]:
             fits = [p for p in periods if header and not pages.header_warning(header, p)]
             if len(fits) == 1:  # a note number has no year above it, so it falls out here
                 mine.append(Found(code=code, period=fits[0], page=number, word=i,
-                                  quote="cash flow statement" if label in COMPARE else None))
+                                  quote="compare" if label in COMPARE else "part" if label in PARTS else None))
         # two columns that both look like one year cannot be told apart, so neither is used
         taken = [m.period for m in mine]
         found += [m for m in mine if taken.count(m.period) == 1]
@@ -164,7 +167,7 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
     if not readable:
         raise LedgerError("This document has no readable text. Read the scanned pages first.")
     best, value, notes = {}, {}, []
-    basis, compare = {}, []
+    basis, compare, parts = {}, [], {}
     for _, words, item in sorted(hits, key=lambda h: h[0], reverse=True):
         got, slot, f = pages.pick(words, list(words[item.word][:4])), (item.code, item.period), FIELDS[item.code]
         scale = got["scale"] if f.unit == "INR" else "UNITS"
@@ -174,6 +177,10 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
             continue
         if number is not None and number < 0 and not f.may_be_negative:
             continue  # a deduction in a reconciliation, not the figure itself
+        if item.quote == "part":
+            if number is not None and _STATEMENTS["FIN.BORROWINGS"].search(" ".join(w.text for w in words[:60]).lower()):
+                parts.setdefault(item.page, {}).setdefault(item.period, []).append(got["raw"])
+            continue
         if item.quote:
             compare.append((slot, number, got["raw"], item.page))
             continue
@@ -190,6 +197,12 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
             notes.insert(0, f"{FIELDS[slot[0]].label} {slot[1]}: the cash flow statement on page {page} ends the year at {raw}, "
                             f"page {best[slot].page} was used. Read the note that explains the difference")
     notes = list(dict.fromkeys(notes))[:40]
+    missing = [p for p in periods if not internal and ("FIN.BORROWINGS", p) not in best]
+    for page, shown in sorted(parts.items()):
+        if told := [p for p in missing if len(shown.get(p, [])) == 2]:
+            notes.insert(0, f"No total is printed for Total borrowings. Page {page} shows the two parts: "
+                            + "; ".join(f"{p} {' and '.join(shown[p])}" for p in told))
+            missing = [p for p in missing if p not in told]
     if no_proceeds and not internal:
         notes.insert(0, f"Page {no_proceeds} says the company gets no proceeds from the offer. If there is no fresh issue, "
                         "mark Fresh issue amount as not applicable")

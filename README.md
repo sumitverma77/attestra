@@ -30,7 +30,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 - NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
 - Serve it over HTTPS if other people connect to it. An admin can reset passwords. There is no single sign-on yet.
 - The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
-- AI suggestions have been tested with a stand-in service only. The table reader has been run on one real prospectus of 554 pages. On the first run it got 20 of the 27 yearly figures right, 1 wrong and left 6 out. After fixes it gets all 27 right, along with two share counts. The fixes were made on that same document, so this is not an accuracy rate: that needs prospectuses it has not seen.
+- AI suggestions have been tested with a stand-in service only. The table reader was measured on three real prospectuses it had never seen (the three newest on SEBI's list on 12 December 2026: two manufacturers and one lender). Of 81 yearly figures it got 75 right (93%), 0 wrong, and left 6 blank. After fixes it gets 78 right on those same files, but only the first score is a fair measure. The last 3 are a total that the prospectus never prints, so the reader points to its two parts. The sample is small, and it covers only nine financial items, not prices, promoter holdings or text such as risks.
 
 ## Limits of page reading
 
