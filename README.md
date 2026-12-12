@@ -2,7 +2,7 @@
 
 Evidence-backed IPO appraisal. Every number in the working traces to a verified source, and policy checks use verified facts only.
 
-**Status:** working prototype. It ships with a fictional sample company. No real issuer data is included, and no accuracy or time-saving figures have been measured.
+**Status:** working prototype. It ships with a fictional sample company. No real issuer data is included. The table reader has been measured on a small sample (see below); time saved has not been measured.
 
 ## What works
 
