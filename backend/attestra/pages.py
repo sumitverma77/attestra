@@ -1,0 +1,210 @@
+"""Read PDF pages: images, words with positions, and the row and column around a number.
+
+Positions are fractions of the page as displayed (0 to 1), so they hold at any zoom and for rotated pages.
+Everything here is rule-based. It suggests; a person verifies.
+"""
+import re
+import threading
+from collections import OrderedDict
+from typing import NamedTuple
+
+import pymupdf
+
+pymupdf.TOOLS.mupdf_display_errors(False)
+_lock = threading.RLock()  # MuPDF is not thread-safe
+_open: OrderedDict[str, "Pdf"] = OrderedDict()
+_KEEP_OPEN = 4
+
+_RUPEE = re.compile(r"₹|`|\bRs\.?|\bINR\b", re.I)
+_VALUE = re.compile(r"^[(\-−–]*(?:₹|`|Rs\.?)?[\d,]*\d(?:\.\d+)?%?\)?$|^[-–—]$")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
+_YEAR_RANGE = re.compile(r"(?<!\d)((?:19|20)\d\d)\s*[-–/]\s*(\d\d)(?!\d)")
+_SHORT_FY = re.compile(r"\bFY\s*'?(\d\d)(?!\d)", re.I)
+_SCALE = re.compile(r"\bin\s+(?:₹|`|Rs\.?|INR|Rupees|Indian Rupees)?\s*(lakhs?|lacs?|millions?|crores?)\b", re.I)
+_MONTH = re.compile(r"\b(Jan|Feb|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bmonths?\b|\bquarter\b", re.I)
+_SCALE_NAMES = {"la": "LAKH", "mi": "MILLION", "cr": "CRORE"}
+
+
+class PageError(ValueError):
+    pass
+
+
+class Word(NamedTuple):
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    text: str
+
+    @property
+    def mid(self):
+        return (self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2
+
+
+class Pdf:
+    def __init__(self, data: bytes):
+        try:
+            self.doc = pymupdf.open(stream=data, filetype="pdf")
+        except Exception as e:
+            raise PageError("This file is not a readable PDF.") from e
+        if self.doc.needs_pass:
+            raise PageError("This PDF is password-protected. Remove the password and upload it again.")
+        if not self.doc.page_count:
+            raise PageError("This PDF has no pages.")
+        self._words: dict[int, list[Word]] = {}
+
+    def _page(self, number: int):
+        if not 1 <= number <= self.doc.page_count:
+            raise PageError(f"There is no page {number}. The document has {self.doc.page_count} pages.")
+        return self.doc[number - 1]
+
+    def words(self, number: int) -> list[Word]:
+        with _lock:
+            if number not in self._words:
+                page = self._page(number)
+                w, h = page.rect.width, page.rect.height
+                out = []
+                for x0, y0, x1, y1, text, *_ in page.get_text("words"):
+                    r = pymupdf.Rect(x0, y0, x1, y1) * page.rotation_matrix
+                    r.normalize()
+                    out.append(Word(r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h, text))
+                self._words[number] = out
+            return self._words[number]
+
+    def png(self, number: int) -> bytes:
+        with _lock:
+            page = self._page(number)
+            zoom = min(1500 / page.rect.width, 2600 / page.rect.height)
+            return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
+
+    def search(self, query: str, limit=100) -> list[int]:
+        wanted = " ".join(query.lower().split())
+        if not wanted:
+            return []
+        hits = []
+        for n in range(1, self.doc.page_count + 1):
+            if wanted in " ".join(w.text for w in self.words(n)).lower():
+                hits.append(n)
+                if len(hits) == limit:
+                    break
+        return hits
+
+
+def opened(key: str, read) -> Pdf:
+    """Keep the last few documents open. Stored documents never change, so the key is enough."""
+    with _lock:
+        if key not in _open:
+            _open[key] = Pdf(read())
+            while len(_open) > _KEEP_OPEN:
+                _open.popitem(last=False)
+        _open.move_to_end(key)
+        return _open[key]
+
+
+def inside(words: list[Word], box) -> list[Word]:
+    x0, y0, x1, y1 = box
+    return [w for w in words if x0 <= w.mid[0] <= x1 and y0 <= w.mid[1] <= y1]
+
+
+def _bounds(words):
+    return [min(w.x0 for w in words), min(w.y0 for w in words), max(w.x1 for w in words), max(w.y1 for w in words)]
+
+
+def _row(words, anchor: Word) -> list[Word]:
+    height = anchor.y1 - anchor.y0
+    return sorted((w for w in words if abs(w.mid[1] - anchor.mid[1]) < height * 0.5), key=lambda w: w.x0)
+
+
+def _text(words) -> str:
+    return " ".join(w.text for w in words)
+
+
+def clean_number(text: str) -> str:
+    return re.sub(r"\s+", "", _RUPEE.sub("", text))
+
+
+def _with_brackets(words, chosen: list[Word]) -> list[Word]:
+    """'(5.2)' is sometimes three words. Losing the brackets would turn a loss into a profit."""
+    row = _row(words, chosen[0])
+    if any(w not in row for w in chosen):
+        return chosen
+    i, j = row.index(min(chosen, key=lambda w: w.x0)), row.index(max(chosen, key=lambda w: w.x1))
+    near = (chosen[0].y1 - chosen[0].y0) * 1.0
+    while i > 0 and row[i - 1].text in {"(", "-", "−", "₹", "`", "(₹"} and row[i].x0 - row[i - 1].x1 < near:
+        i -= 1
+    if j + 1 < len(row) and row[j + 1].text == ")" and row[j + 1].x0 - row[j].x1 < near:
+        j += 1
+    return row[i:j + 1]
+
+
+def _header(words, chosen) -> str:
+    """The nearest text above that names a year and sits over the same column."""
+    x0, y0, x1, y1 = _bounds(chosen)
+    above = [w for w in words if w.y1 <= y0 and w.x1 > x0 - (x1 - x0) and w.x0 < x1 + (x1 - x0)
+             and (_YEAR.search(w.text) or _SHORT_FY.search(w.text))]
+    if not above:
+        return ""
+    nearest = max(w.mid[1] for w in above)
+    level = [w for w in above if nearest - w.mid[1] < (w.y1 - w.y0) / 2]
+    centre = (x0 + x1) / 2
+    anchor = min(level, key=lambda w: abs(w.mid[0] - centre))
+    row = _row(words, anchor)
+    i = j = row.index(anchor)
+    gap = (anchor.y1 - anchor.y0) * 0.8
+    while i > 0 and row[i].x0 - row[i - 1].x1 < gap and not _YEAR.search(row[i - 1].text):
+        i -= 1
+    while j + 1 < len(row) and row[j + 1].x0 - row[j].x1 < gap and re.match(r"^[-–/(\d]", row[j + 1].text):
+        j += 1
+    return _text(row[i:j + 1])
+
+
+def pick(words: list[Word], box) -> dict:
+    """Read the value in a box and suggest its row label, column header and scale."""
+    chosen = inside(words, box)
+    if not chosen:
+        raise PageError("There is no text at that place. Type the value and check it against the page.")
+    if any(re.search(r"\d", w.text) for w in chosen):
+        chosen = _with_brackets(words, chosen)
+    label = []
+    for w in _row(words, chosen[0]):
+        if w.x0 >= min(c.x0 for c in chosen) or (label and _VALUE.match(w.text)):
+            break
+        label.append(w)
+    scales = {_SCALE_NAMES[m[:2].lower()] for m in _SCALE.findall(_text(words))}
+    return {"raw": _RUPEE.sub("", _text(chosen)).strip(), "box": [round(v, 5) for v in _bounds(chosen)],
+            "row_label": _text(label)[:200], "column_header": _header(words, chosen)[:200],
+            "scale": scales.pop() if len(scales) == 1 else None}
+
+
+def confirm(words: list[Word], box, raw: str, unit: str) -> None:
+    """The stored value must be what the page shows at that place."""
+    chosen = inside(words, box)
+    if not chosen:
+        raise PageError("There is no text at the selected place on the page.")
+    if unit not in {"RATING", "OUTLOOK", "TEXT"}:
+        chosen = _with_brackets(words, chosen)
+    found = _text(chosen)
+    if unit in {"RATING", "OUTLOOK"}:
+        dash = str.maketrans("−–", "--")
+        wanted = re.escape(raw.upper().translate(dash))
+        # 'BBB' must not match inside 'BBB-' or 'BBB+'
+        ok = re.search(rf"(?<![A-Z]){wanted}(?![A-Z]|\s*[+-])", found.upper().translate(dash))
+    elif unit == "TEXT":
+        ok = " ".join(raw.lower().split()) in " ".join(found.lower().split())
+    else:
+        ok = clean_number(found) == clean_number(raw)
+    if not ok:
+        raise PageError(f"The page shows '{found[:80]}' at the selected place, not '{raw}'.")
+
+
+def header_warning(header: str, period: str) -> str | None:
+    """Catch the classic slip: a figure taken from another year's column, or from a part-year."""
+    found = {int(y) for y in _YEAR.findall(header)} | {2000 + int(y) for y in _SHORT_FY.findall(header)}
+    for start, end in _YEAR_RANGE.findall(header):
+        found.discard(int(start))
+        found.add(int(start) // 100 * 100 + int(end))
+    if found and int(period[2:]) not in found:
+        return f"The column header says '{header}', but this fact is for {period}."
+    if _MONTH.search(header):
+        return f"The column header says '{header}'. Check that it is a full year to March."
+    return None

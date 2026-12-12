@@ -5,7 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .calc import BY_CODE, to_excel
-from .fields import FIELDS, expected_slots
+from .fields import FIELDS, PROPOSAL, expected_slots
 from .policy import PACK
 
 FORMATS = {"INR": "#,##0.00", "INR_PER_SHARE": "#,##0.00", "SHARES": "#,##0", "FRACTION": "0.00%", "X": '0.00"x"'}
@@ -20,6 +20,12 @@ def _text(cell, value):
         cell.data_type = "s"
 
 
+def page_check(e) -> str:
+    if not e:
+        return "Typed reference, no file"
+    return "Matched on the page" if e.box else "Page linked, not matched"
+
+
 def _sheet(wb, title, headers, widths, banner):
     ws = wb.create_sheet(title)
     _text(ws["A1"], banner)
@@ -32,18 +38,20 @@ def _sheet(wb, title, headers, widths, banner):
     return ws
 
 
-def build(appraisal, facts, results, checks, head, audit_hash) -> bytes:
+def build(appraisal, facts, results, checks, head, audit_hash, evidence=None, documents=()) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
     banner = f"{appraisal.company} | DRAFT working, not approved" + (" | SAMPLE DATA" if appraisal.is_sample else "")
 
     ws = _sheet(wb, "Inputs", ["Field", "Period", "Value", "Unit", "Status", "As printed", "Scale", "Source", "Page",
-                               "Row", "Column", "Reason"], [38, 9, 22, 12, 12, 18, 10, 34, 7, 34, 14, 30], banner)
+                               "Row", "Column", "Reason", "Page check"],
+                [38, 9, 22, 12, 12, 18, 10, 34, 7, 34, 14, 30, 24], banner)
     cells = {}
     for i, (code, period) in enumerate(expected_slots(appraisal.latest_fy), 3):
         f, v = FIELDS[code], facts.get((code, period))
         row = [f.label, period, None, UNITS.get(f.unit, ""), v.status if v else "MISSING"]
-        row += [v.raw, v.scale, v.source, v.page, v.row_label, v.column_header, v.reason] if v else []
+        row += [v.raw, v.scale, v.source, v.page, v.row_label, v.column_header, v.reason,
+                v.code != PROPOSAL and page_check((evidence or {}).get(v.id)) or None] if v else []
         for c, x in enumerate(row, 1):
             _text(ws.cell(i, c), x)
         if v and v.status == "VERIFIED":
@@ -81,6 +89,11 @@ def build(appraisal, facts, results, checks, head, audit_hash) -> bytes:
                                "; ".join(c.blocking), clause], 1):
             _text(ws.cell(i, n), x)
             ws.cell(i, n).alignment = Alignment(wrap_text=True, vertical="top")
+    docs = _sheet(wb, "Documents", ["File", "Type", "Pages", "SHA-256"], [48, 26, 9, 70], banner)
+    for i, d in enumerate(documents, 3):
+        for n, x in enumerate([d.filename, d.kind, d.page_count, d.sha256], 1):
+            _text(docs.cell(i, n), x)
+
     end = len(checks) + 4
     _text(ws.cell(end, 1), f"Overall: {head['headline']}" + (
         f". Conclusion withheld: {'; '.join(head['withheld'])}." if head["withheld"] else "."))
