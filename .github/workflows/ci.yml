@@ -1,8 +1,40 @@
-name: CI
-on: [push, pull_request]
+name: Pipeline
+# Pull request: tests and the Terraform plan. Merge to main: the same tests, then infrastructure and release.
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      allow_replace:
+        description: Allow replacing the server or its data disk
+        type: boolean
+        default: false
 permissions:
   contents: read
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  TF_VAR_region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  TF_VAR_domain: ${{ vars.ATTESTRA_DOMAIN }}
+  TF_VAR_alert_email: ${{ vars.ATTESTRA_ALERT_EMAIL }}
+  TF_IN_AUTOMATION: "1"
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.look.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: look
+        name: Is there anything to release?
+        env: { BEFORE: "${{ github.event.before }}" }
+        run: |
+          release=true
+          if [ "${{ github.event_name }}" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git diff --name-only "$BEFORE" HEAD | tee /dev/stderr | grep -qvE '^(docs/|backend/tests/|infra/tests/|[^/]*\.md$)' || release=false
+          fi
+          echo "release=$release" | tee -a "$GITHUB_OUTPUT"
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -13,8 +45,8 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install -e ".[dev]"
       - name: Test on SQLite
@@ -26,15 +58,15 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "22" }
       - run: npm ci
       - run: npm run build
   deployment:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: sh deploy/init.sh localhost > /dev/null
       - name: Build and start everything
         run: docker compose up -d --build --wait --wait-timeout 300
@@ -58,37 +90,134 @@ jobs:
           python3 deploy/smoke.py again
       - if: failure()
         run: docker compose ps; docker compose logs --tail 60
-  aws:
+
+  infra:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - name: Check the template and scripts
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.3, terraform_wrapper: false }
+      - name: Check Terraform without an AWS account
+        working-directory: infra
         run: |
-          pipx run cfn-lint -r ap-south-1 -t deploy/aws.yaml
-          shellcheck deploy/*.sh
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test
+      - run: shellcheck infra/*.sh infra/tests/*.sh deploy/*.sh
+
+  server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build two releases, one of them broken
+        run: |
+          docker build -q -t app:good .
+          printf 'FROM app:good\nCMD ["false"]\n' | docker build -q -t app:bad -
+          docker save app:good app:bad -o /tmp/images.tar
       - name: Make this machine look like a new AWS server
         run: |
           sudo systemctl stop docker docker.socket containerd
           sudo apt-get purge -y -q $(dpkg-query -W -f '${Package}\n' 'docker*' 'containerd*' 'moby*' 2>/dev/null) || true
           sudo rm -rf /etc/docker /var/lib/docker
           sudo truncate -s 20G /disk.img
-          sudo mkdir -p /dev/disk/by-id /snap/bin /fake /opt/attestra-code
+          sudo mkdir -p /dev/disk/by-id /fake
           sudo ln -s "$(sudo losetup --find --show /disk.img)" /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0123
-          sudo install -m 755 deploy/fake-aws.sh /snap/bin/aws
-          sudo ln -sf /snap/bin/aws /usr/local/bin/aws
-          sudo rsync -a --exclude .git ./ /opt/attestra-code/
-      - name: Install
-        run: sudo env BUCKET=b STACK=attestra VOLUME=vol-0123 ADDRESS=localhost AWS_DEFAULT_REGION=ap-south-1 bash /opt/attestra-code/deploy/aws-server.sh install
-      - name: Use it
+          sudo install -m 755 infra/tests/fake-aws.sh /usr/bin/aws
+          sudo rm -f /usr/local/bin/aws
+      - name: First start
         run: |
+          (echo '#!/bin/bash'; cat infra/server-setup.sh) > /tmp/user-data
+          sudo env FIXED_IP= BUCKET=b VOLUME=vol-0123 AWS_DEFAULT_REGION=ap-south-1 bash /tmp/user-data || { sudo tail -40 /var/log/attestra-setup.log; exit 1; }
+          sudo docker info --format '{{.DockerRootDir}}' | grep -qx /data/docker
+          sudo docker load -q -i /tmp/images.tar
+      - name: First release
+        run: |
+          sudo bash infra/release.sh app:good localhost attestra
           cd /data/attestra && sudo python3 deploy/smoke.py first
           sudo grep -q "$(sudo sed -n 's/^ATTESTRA_SETUP_CODE=//p' .env)" /fake/log
-          sudo docker info --format '{{.DockerRootDir}}' | grep -qx /data/docker
-      - name: Update, then restart Docker as a reboot does
+      - name: A broken release goes back to the old one
         run: |
-          sudo bash /opt/attestra-code/deploy/aws-server.sh update localhost
+          if sudo bash infra/release.sh app:bad localhost attestra; then echo "The broken release was accepted"; exit 1; fi
           ls /fake/backups/*.dump
           cd /data/attestra && sudo python3 deploy/smoke.py again
+          sudo grep -qx APP_IMAGE=app:good .env
+      - name: Data survives a new release and a restart of Docker
+        run: |
+          sudo bash infra/release.sh app:good localhost attestra
           sudo systemctl restart docker
           timeout 120 sh -c 'until curl -ksf https://localhost/api/me; do sleep 2; done'
-          sudo python3 deploy/smoke.py again
+          cd /data/attestra && sudo python3 deploy/smoke.py again
+
+  plan:
+    needs: infra
+    if: github.event_name == 'pull_request' && vars.AWS_ACCOUNT_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, id-token: write, pull-requests: write }
+    defaults: { run: { working-directory: infra } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/attestra-github-plan
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.3, terraform_wrapper: false }
+      - run: terraform init -input=false -backend-config="bucket=attestra-state-${{ vars.AWS_ACCOUNT_ID }}-$AWS_REGION" -backend-config="region=$AWS_REGION"
+      - run: terraform plan -input=false -lock=false -no-color -out=plan
+      - name: Show the plan on the pull request
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          { echo '### Terraform plan'; echo '```'; terraform show -no-color plan | head -c 60000; echo; echo '```'; } > /tmp/plan.md
+          cat /tmp/plan.md >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment ${{ github.event.number }} --body-file /tmp/plan.md --edit-last --create-if-none
+
+  release:
+    needs: [changes, backend, frontend, deployment, infra, server]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.changes.outputs.release == 'true' && vars.AWS_ACCOUNT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    permissions: { contents: read, id-token: write }
+    concurrency: { group: production }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/attestra-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 7200
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_version: 1.17.3, terraform_wrapper: false }
+      - working-directory: infra
+        run: terraform init -input=false -backend-config="bucket=attestra-state-${{ vars.AWS_ACCOUNT_ID }}-$AWS_REGION" -backend-config="region=$AWS_REGION"
+      - name: Plan
+        working-directory: infra
+        run: |
+          terraform plan -input=false -out=plan
+          terraform show -json plan > /tmp/plan.json
+      - name: Protect the server and its data
+        if: ${{ !inputs.allow_replace }}
+        run: bash infra/plan-guard.sh /tmp/plan.json
+      - name: Apply
+        id: infra
+        working-directory: infra
+        run: |
+          terraform apply -input=false plan
+          for name in address server_id server_ip image bucket; do echo "$name=$(terraform output -raw $name)" >> "$GITHUB_OUTPUT"; done
+      - name: Build and store the image
+        env: { IMAGE: "${{ steps.infra.outputs.image }}" }
+        run: |
+          if aws ecr describe-images --repository-name attestra --image-ids imageTag=$GITHUB_SHA > /dev/null 2>&1; then echo "Already stored"; exit; fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}"
+          docker build -t "$IMAGE:$GITHUB_SHA" .
+          docker push -q "$IMAGE:$GITHUB_SHA"
+      - name: Release
+        run: bash infra/send-release.sh "${{ steps.infra.outputs.server_id }}" "${{ steps.infra.outputs.bucket }}" "${{ steps.infra.outputs.image }}:$GITHUB_SHA" "${{ steps.infra.outputs.address }}" "$GITHUB_SHA"
+      - name: Summary
+        if: always() && steps.infra.outputs.address != ''
+        run: |
+          {
+            echo "**Address:** https://${{ steps.infra.outputs.address }} (server IP ${{ steps.infra.outputs.server_ip }})"
+            echo
+            echo "**First visit:** the setup code is in AWS under Systems Manager > Parameter Store > \`/attestra/setup-code\`."
+          } >> "$GITHUB_STEP_SUMMARY"
