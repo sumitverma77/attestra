@@ -1,20 +1,11 @@
 import { useEffect, useState } from "react";
+import { api } from "./api.js";
+import Viewer from "./Viewer.jsx";
 
 const USERS = ["analyst.a", "analyst.b", "checker.c"];
-const TABS = ["Facts", "Financials", "Policy checks", "Audit trail"];
+const TABS = ["Facts", "Documents", "Financials", "Policy checks", "Audit trail"];
 const PROPOSAL = "PROP.APPLICATION_AMOUNT";
 const words = (s) => s.toLowerCase().replaceAll("_", " ");
-
-async function api(path, user, body) {
-  const r = await fetch(`/api${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json", "X-User": user }, body: JSON.stringify(body),
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.[0]?.msg ?? `Request failed (${r.status})`);
-  }
-  return data;
-}
 
 const Pill = ({ s }) => <span className={`pill ${s}`}>{words(s)}</span>;
 
@@ -25,6 +16,9 @@ export default function App() {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState(TABS[0]);
   const [slot, setSlot] = useState(null);
+  const [at, setAt] = useState(null); // the page on screen: { document_id, page }
+  const [picking, setPicking] = useState(false);
+  const [pick, setPick] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -33,14 +27,25 @@ export default function App() {
     setError("");
     try { await work(); return true; } catch (e) { setError(e.message); return false; } finally { setBusy(false); }
   };
-  const home = () => run(async () => { setData(null); setSlot(null); setList(await api("/appraisals")); });
-  const open = (path, body) => run(async () => { setData(await api(path, user, body)); setTab(TABS[0]); setSlot(null); });
-  const post = (path, body) => run(async () => setData(await api(`/appraisals/${data.id}${path}`, user, body)));
+  const home = () => run(async () => { setData(null); choose(null); setList(await api("/appraisals")); });
+  const open = (path, body) => run(async () => { setData(await api(path, user, body)); setTab(TABS[0]); choose(null); });
+  const base = `/appraisals/${data?.id}`;
+  const post = (path, body) => run(async () => { setData(await api(base + path, user, body)); setPick(null); setPicking(false); });
+  const choose = (key) => { setSlot(key); setAt(null); setPick(null); setPicking(false); };
+  const upload = (file, kind) => run(async () => setData(
+    await api(`${base}/documents?${new URLSearchParams({ filename: file.name, kind })}`, user, file)));
+  const pickBox = (box) => run(async () => setPick({
+    ...at, ...(await api(`${base}/documents/${at.document_id}/pages/${at.page}/pick`, user, { box })) }));
 
   useEffect(() => { run(async () => { setMeta(await api("/meta")); setList(await api("/appraisals")); }); }, []);
 
   const selected = data?.facts.find((f) => `${f.code} ${f.period}` === slot);
-  const show = (code, period) => { setTab(TABS[0]); setSlot(`${code} ${period}`); };
+  const show = (code, period) => { setTab(TABS[0]); choose(`${code} ${period}`); };
+  const here = (e) => e?.document_id === at?.document_id && e?.page === at?.page ? e.box : null;
+  const stored = selected?.current && { ...selected.current.evidence, page: selected.current.page };
+  const viewer = at && <Viewer base={base} documents={data.documents} at={at} setAt={setAt}
+    box={pick ? here(pick) : here(stored)} onBack={() => { setAt(null); setPicking(false); }}
+    onPick={picking ? pickBox : null} onLink={() => setPick({ ...at, box: null })} />;
 
   return <>
     <header>
@@ -55,16 +60,18 @@ export default function App() {
       {!data ? <Home list={list} open={open} busy={busy} /> : <>
         {data.warnings.map((w) => <p className="error" key={w}>{w}</p>)}
         <nav>
-          {TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); setError(""); }}>{t}</button>)}
+          {TABS.map((t) => <button key={t} aria-current={t === tab ? "page" : undefined} onClick={() => { setTab(t); setError(""); choose(null); }}>{t}</button>)}
           <a className="button" href={`/api/appraisals/${data.id}/working.xlsx`}>Download IPO Working</a>
         </nav>
-        {tab === TABS[0] && <Facts data={data} slot={slot} setSlot={setSlot}>
-          {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta} post={post} busy={busy} />
+        {tab === "Facts" && <Facts data={data} slot={slot} setSlot={choose} viewer={viewer}>
+          {selected ? <Editor key={`${slot} ${selected.current?.version_no}`} f={selected} meta={meta}
+            documents={data.documents} pick={pick} openAt={(to, choosing) => { setAt(to); setPicking(choosing); setPick(null); }} post={post} busy={busy} />
             : <p className="muted">Select a fact to see its source, change it or verify it.</p>}
         </Facts>}
-        {tab === TABS[1] && <Financials data={data} show={show} />}
-        {tab === TABS[2] && <Policy data={data} />}
-        {tab === TABS[3] && <Audit audit={data.audit} />}
+        {tab === "Documents" && (viewer || <Documents data={data} meta={meta} upload={upload} openAt={setAt} busy={busy} />)}
+        {tab === "Financials" && <Financials data={data} show={show} />}
+        {tab === "Policy checks" && <Policy data={data} />}
+        {tab === "Audit trail" && <Audit audit={data.audit} />}
       </>}
     </main>
   </>;
@@ -93,7 +100,7 @@ function Home({ list, open, busy }) {
   </div>;
 }
 
-function Facts({ data, slot, setSlot, children }) {
+function Facts({ data, slot, setSlot, viewer, children }) {
   const sections = [...new Set(data.facts.map((f) => f.section))];
   const verified = data.facts.filter((f) => f.current?.status === "VERIFIED").length;
   const cell = (f) => {
@@ -102,8 +109,8 @@ function Facts({ data, slot, setSlot, children }) {
       aria-label={`${f.label} ${f.period === "-" ? "" : f.period}, ${f.current?.display ?? "no value"}, ${words(f.current?.status ?? "MISSING")}`}>
       {f.current?.display ?? "Add"}</button>;
   };
-  return <div className="split">
-    <section>
+  return <div className={viewer ? "split reading" : "split"}>
+    {viewer || <section>
       <p className="muted">{verified} of {data.facts.length} facts verified. Only verified facts reach calculations and policy checks.</p>
       <p className="legend"><i className="VERIFIED" />Verified <i className="PROPOSED" />Needs verification <i className="REJECTED" />Rejected <i className="MISSING" />Missing</p>
       {sections.map((s) => {
@@ -115,62 +122,113 @@ function Facts({ data, slot, setSlot, children }) {
             {fs.map((f) => <td className="num" key={f.period}>{cell(f)}</td>)}</tr>)}</tbody>
         </table>;
       })}
-    </section>
+    </section>}
     <aside>{children}</aside>
   </div>;
 }
 
-function Editor({ f, meta, post, busy }) {
+const EMPTY = { raw: "", scale: "", source: "", page: "", row_label: "", column_header: "", document_id: null, box: null };
+
+function Editor({ f, meta, documents, pick, openAt, post, busy }) {
   const c = f.current;
   const proposal = f.code === PROPOSAL;
-  const scaled = f.unit === "INR" || f.unit === "SHARES";
-  const [reason, setReason] = useState("");
+  const amount = f.unit === "INR";
+  const yearly = f.period !== "-";
   const options = { RATING: meta?.ratings, OUTLOOK: meta?.outlooks }[f.unit];
+  const [v, setV] = useState(() => ({
+    ...EMPTY, scale: amount ? "" : "UNITS", ...(c && Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k] ?? EMPTY[k]]))),
+    ...c?.evidence, reason: "",
+  }));
+  const [open, setOpen] = useState(!c || c.missing_citation.length > 0);
+  const [rejection, setRejection] = useState("");
+  const set = (k) => (e) => setV({ ...v, [k]: e.target.value });
+
+  useEffect(() => {
+    if (!pick) return;
+    const { raw, scale, ...place } = pick;
+    setV((old) => ({
+      ...old, ...place, source: documents.find((d) => d.id === pick.document_id).filename,
+      ...(pick.box && !options && { raw }), ...(pick.box && amount && { scale: scale ?? "" }),
+    }));
+    setOpen(true);
+  }, [pick]);
 
   const save = (e) => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target));
-    post("/facts", { ...d, code: f.code, period: f.period, base_version: c?.version_no ?? 0, page: d.page ? Number(d.page) : null });
+    post("/facts", { ...v, code: f.code, period: f.period, base_version: c?.version_no ?? 0, page: v.page ? Number(v.page) : null });
   };
-  const decide = (verified) => post(`/facts/${c.id}/decision`, { verified, reason });
+  const decide = (verified) => post(`/facts/${c.id}/decision`, { verified, reason: rejection });
+  const find = () => openAt({ document_id: v.document_id ?? documents[0].id, page: Number(v.document_id && v.page) || 1 }, true);
 
   return <>
-    <h2>{f.label}{f.period !== "-" && `, ${f.period}`}</h2>
+    <h2>{f.label}{yearly && `, ${f.period}`}</h2>
     {c && <>
       <p className="big">{c.display} <Pill s={c.status} /></p>
+      {c.warning && <p className="error" role="alert">{c.warning}</p>}
       <dl>
         <dt>As printed</dt><dd>{c.raw}{c.scale !== "UNITS" && ` (${words(c.scale)})`}</dd>
         {!proposal && <><dt>Source</dt><dd>{c.source || "Not given"}{c.page && `, page ${c.page}`}</dd>
+          <dt>Page check</dt><dd className={c.evidence?.box ? "ok" : ""}>{!c.evidence ? "Typed reference, no file" : c.evidence.box
+            ? "Matched on the page" : "Page linked, not matched. Check by eye."}</dd>
           <dt>Row</dt><dd>{c.row_label || "Not given"}</dd>
-          {f.period !== "-" && <><dt>Column</dt><dd>{c.column_header || "Not given"}</dd></>}</>}
+          {yearly && <><dt>Column</dt><dd>{c.column_header || "Not given"}</dd></>}</>}
         {c.reason && <><dt>Reason</dt><dd>{c.reason}</dd></>}
         <dt>Version</dt><dd>{c.version_no}, by {c.actor}</dd>
       </dl>
+      {c.evidence && <button onClick={() => openAt({ document_id: c.evidence.document_id, page: c.page }, false)}>Show on page</button>}
       {c.status === "PROPOSED" && <div className="decide">
         {c.missing_citation.length > 0 && <p className="error">Add before verifying: {c.missing_citation.join(", ")}.</p>}
         <button className="primary" disabled={busy || c.missing_citation.length > 0} onClick={() => decide(true)}>Verify</button>
-        <label>Reason, if rejecting<input value={reason} onChange={(e) => setReason(e.target.value)} /></label>
-        <button disabled={busy || !reason.trim()} onClick={() => decide(false)}>Reject</button>
+        <label>Reason, if rejecting<input value={rejection} onChange={(e) => setRejection(e.target.value)} /></label>
+        <button disabled={busy || !rejection.trim()} onClick={() => decide(false)}>Reject</button>
       </div>}
     </>}
-    <details open={!c || c.missing_citation.length > 0}>
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{c ? "Change this value" : "Add a value"}</summary>
       <form onSubmit={save}>
+        {!proposal && (documents.length ? <button type="button" onClick={find}>Pick from a document</button>
+          : <p className="muted">Upload a PDF in the Documents tab to pick the value from its page.</p>)}
         <label>Value as printed{options
-          ? <select name="raw" defaultValue={c?.raw} required>{options.map((o) => <option key={o}>{o}</option>)}</select>
-          : <input name="raw" defaultValue={c?.raw} required maxLength="60" />}</label>
-        {scaled && <label>Printed in<select name="scale" defaultValue={c?.scale ?? (f.unit === "INR" ? "CRORE" : "UNITS")}>
-          {meta?.scales.map((s) => <option key={s} value={s}>{s === "UNITS" ? (f.unit === "INR" ? "rupees" : "units") : words(s)}</option>)}</select></label>}
+          ? <select value={v.raw} onChange={set("raw")} required><option value="">Choose</option>{options.map((o) => <option key={o}>{o}</option>)}</select>
+          : <input value={v.raw} onChange={set("raw")} required maxLength="60" />}</label>
+        {(amount || f.unit === "SHARES") && <label>Printed in<select value={v.scale} onChange={set("scale")} required>
+          {amount && <option value="">Choose</option>}
+          {meta?.scales.map((s) => <option key={s} value={s}>{s === "UNITS" ? (amount ? "rupees" : "units") : words(s)}</option>)}</select></label>}
         {!proposal && <>
-          <label>Source document<input name="source" defaultValue={c?.source} maxLength="200" /></label>
-          <label>Page<input name="page" type="number" min="1" max="100000" defaultValue={c?.page ?? ""} /></label>
-          <label>Row label<input name="row_label" defaultValue={c?.row_label} maxLength="200" /></label>
-          {f.period !== "-" && <label>Column header<input name="column_header" defaultValue={c?.column_header} maxLength="200" /></label>}</>}
-        {(c || proposal) && <label>Reason{c && " for the change"}<input name="reason" required maxLength="2000" /></label>}
+          {v.document_id ? <p className="linked">{v.source}, page {v.page}. {v.box ? "Place selected." : "Page only."}{" "}
+            <button type="button" onClick={() => setV({ ...v, document_id: null, box: null })}>Unlink</button></p> : <>
+            <label>Source document<input value={v.source} onChange={set("source")} maxLength="200" /></label>
+            <label>Page<input type="number" min="1" max="100000" value={v.page} onChange={set("page")} /></label></>}
+          <label>Row label<input value={v.row_label} onChange={set("row_label")} maxLength="200" /></label>
+          {yearly && <label>Column header<input value={v.column_header} onChange={set("column_header")} maxLength="200" /></label>}</>}
+        {(c || proposal) && <label>Reason{c && " for the change"}<input value={v.reason} onChange={set("reason")} required maxLength="2000" /></label>}
         <button disabled={busy}>{c ? "Save new version" : "Save"}</button>
       </form>
     </details>
   </>;
+}
+
+function Documents({ data, meta, upload, openAt, busy }) {
+  const send = async (e) => {
+    e.preventDefault();
+    const form = e.target, f = new FormData(form);
+    if (await upload(f.get("file"), f.get("kind"))) form.reset();
+  };
+  return <div className="home">
+    <section>
+      <table><thead><tr><th>File</th><th>Type</th><th className="num">Pages</th><th>SHA-256</th></tr></thead>
+        <tbody>{data.documents.map((d) => <tr key={d.id}><td><button onClick={() => openAt({ document_id: d.id, page: 1 })}>{d.filename}</button></td>
+          <td>{d.kind}</td><td className="num">{d.page_count}</td><td><code title={d.sha256}>{d.sha256.slice(0, 12)}</code></td></tr>)}</tbody></table>
+      {data.documents.length === 0 && <p className="muted">No documents yet.</p>}
+    </section>
+    <form onSubmit={send}>
+      <h2>Upload a PDF</h2>
+      <label>File<input name="file" type="file" accept="application/pdf,.pdf" required /></label>
+      <label>Type<select name="kind">{meta?.kinds.map((k) => <option key={k}>{k}</option>)}</select></label>
+      <button className="primary" disabled={busy}>{busy ? "Working" : "Upload"}</button>
+      <p className="muted">Up to 80 MB. The file stays on this machine, in the app's database.</p>
+    </form>
+  </div>;
 }
 
 function Financials({ data, show }) {
@@ -230,7 +288,7 @@ function Audit({ audit }) {
       <tbody>{audit.events.toReversed().map((e) => {
         const p = JSON.parse(e.payload);
         return <tr key={e.seq}><td>{e.seq}</td><td>{new Date(e.created_at).toLocaleString()}</td><td>{e.actor}</td>
-          <td>{words(e.action)}<small>{p.code ? `${p.code}${p.period === "-" ? "" : ` ${p.period}`} v${p.version}: ${p.raw}${p.scale === "UNITS" ? "" : ` ${words(p.scale)}`}` : p.company}{p.reason && `. ${p.reason}`}</small></td>
+          <td>{words(e.action)}<small>{p.code ? `${p.code}${p.period === "-" ? "" : ` ${p.period}`} v${p.version}: ${p.raw}${p.scale === "UNITS" ? "" : ` ${words(p.scale)}`}` : p.company ?? `${p.filename}, ${p.pages} pages`}{p.reason && `. ${p.reason}`}</small></td>
           <td><code title={e.hash}>{e.hash.slice(0, 12)}</code></td></tr>;
       })}</tbody></table>
   </section>;
