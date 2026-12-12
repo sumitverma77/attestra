@@ -2,6 +2,8 @@
 
 Four containers: an HTTPS proxy (Caddy), the app, PostgreSQL and a daily backup. Everything users enter, uploaded files included, is in the database.
 
+On AWS, [one command](aws.md) does all of this for you.
+
 **Before you start:** use sample data and public documents only, unless the bank's IT team runs the server. See "Before real use" in the [README](../README.md), including the PyMuPDF licence.
 
 ## What you need

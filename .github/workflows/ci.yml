@@ -58,3 +58,37 @@ jobs:
           python3 deploy/smoke.py again
       - if: failure()
         run: docker compose ps; docker compose logs --tail 60
+  aws:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check the template and scripts
+        run: |
+          pipx run cfn-lint -r ap-south-1 -t deploy/aws.yaml
+          shellcheck deploy/*.sh
+      - name: Make this machine look like a new AWS server
+        run: |
+          sudo systemctl stop docker docker.socket containerd
+          sudo apt-get purge -y -q $(dpkg-query -W -f '${Package}\n' 'docker*' 'containerd*' 'moby*' 2>/dev/null) || true
+          sudo rm -rf /etc/docker /var/lib/docker
+          sudo truncate -s 20G /disk.img
+          sudo mkdir -p /dev/disk/by-id /snap/bin /fake /opt/attestra-code
+          sudo ln -s "$(sudo losetup --find --show /disk.img)" /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol0123
+          sudo install -m 755 deploy/fake-aws.sh /snap/bin/aws
+          sudo ln -sf /snap/bin/aws /usr/local/bin/aws
+          sudo rsync -a --exclude .git ./ /opt/attestra-code/
+      - name: Install
+        run: sudo env BUCKET=b STACK=attestra VOLUME=vol-0123 ADDRESS=localhost AWS_DEFAULT_REGION=ap-south-1 bash /opt/attestra-code/deploy/aws-server.sh install
+      - name: Use it
+        run: |
+          cd /data/attestra && sudo python3 deploy/smoke.py first
+          sudo grep -q "$(sudo sed -n 's/^ATTESTRA_SETUP_CODE=//p' .env)" /fake/log
+          sudo docker info --format '{{.DockerRootDir}}' | grep -qx /data/docker
+      - name: Update, then restart Docker as a reboot does
+        run: |
+          sudo bash /opt/attestra-code/deploy/aws-server.sh update localhost
+          ls /fake/backups/*.dump
+          cd /data/attestra && sudo python3 deploy/smoke.py again
+          sudo systemctl restart docker
+          timeout 120 sh -c 'until curl -ksf https://localhost/api/me; do sleep 2; done'
+          sudo python3 deploy/smoke.py again
