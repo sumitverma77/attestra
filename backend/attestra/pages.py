@@ -14,6 +14,8 @@ pymupdf.TOOLS.mupdf_display_errors(False)
 _lock = threading.RLock()  # MuPDF is not thread-safe
 _open: OrderedDict[str, "Pdf"] = OrderedDict()
 _KEEP_OPEN = 4
+_ocr = None
+_ocr_lock = threading.Lock()
 
 _RUPEE = re.compile(r"₹|`|\bRs\.?|\bINR\b", re.I)
 _VALUE = re.compile(r"^[(\-−–]*(?:₹|`|Rs\.?)?[\d,]*\d(?:\.\d+)?%?\)?$|^[-–—]$")
@@ -101,12 +103,35 @@ def opened(key: str, read) -> Pdf:
         return _open[key]
 
 
+def ocr(png: bytes) -> tuple[list[Word], float]:
+    """Read a scanned page. The engine finds lines; words are placed in proportion to their length."""
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError as e:
+        raise PageError("Reading scans is not installed. Run: pip install rapidocr-onnxruntime") from e
+    global _ocr
+    with _ocr_lock:
+        _ocr = _ocr or RapidOCR()
+        lines, _ = _ocr(png)
+    size = pymupdf.Pixmap(png)
+    out, scores = [], []
+    for corners, text, score in lines or []:
+        x0, x1 = min(c[0] for c in corners) / size.width, max(c[0] for c in corners) / size.width
+        y0, y1 = min(c[1] for c in corners) / size.height, max(c[1] for c in corners) / size.height
+        scores.append(float(score))
+        for m in re.finditer(r"\S+", text):
+            step = (x1 - x0) / len(text)
+            out.append(Word(round(x0 + step * m.start(), 5), round(y0, 5), round(x0 + step * m.end(), 5),
+                            round(y1, 5), m.group()))
+    return out, min(scores, default=0.0)
+
+
 def inside(words: list[Word], box) -> list[Word]:
     x0, y0, x1, y1 = box
     return [w for w in words if x0 <= w.mid[0] <= x1 and y0 <= w.mid[1] <= y1]
 
 
-def _bounds(words):
+def bounds(words):
     return [min(w.x0 for w in words), min(w.y0 for w in words), max(w.x1 for w in words), max(w.y1 for w in words)]
 
 
@@ -139,7 +164,7 @@ def _with_brackets(words, chosen: list[Word]) -> list[Word]:
 
 def _header(words, chosen) -> str:
     """The nearest text above that names a year and sits over the same column."""
-    x0, y0, x1, y1 = _bounds(chosen)
+    x0, y0, x1, y1 = bounds(chosen)
     above = [w for w in words if w.y1 <= y0 and w.x1 > x0 - (x1 - x0) and w.x0 < x1 + (x1 - x0)
              and (_YEAR.search(w.text) or _SHORT_FY.search(w.text))]
     if not above:
@@ -171,13 +196,13 @@ def pick(words: list[Word], box) -> dict:
             break
         label.append(w)
     scales = {_SCALE_NAMES[m[:2].lower()] for m in _SCALE.findall(_text(words))}
-    return {"raw": _RUPEE.sub("", _text(chosen)).strip(), "box": [round(v, 5) for v in _bounds(chosen)],
+    return {"raw": _RUPEE.sub("", _text(chosen)).strip(), "box": [round(v, 5) for v in bounds(chosen)],
             "row_label": _text(label)[:200], "column_header": _header(words, chosen)[:200],
             "scale": scales.pop() if len(scales) == 1 else None}
 
 
-def confirm(words: list[Word], box, raw: str, unit: str) -> None:
-    """The stored value must be what the page shows at that place."""
+def matches(words: list[Word], box, raw: str, unit: str) -> tuple[bool, str]:
+    """Whether the page shows this value at that place, and what it does show."""
     chosen = inside(words, box)
     if not chosen:
         raise PageError("There is no text at the selected place on the page.")
@@ -193,6 +218,12 @@ def confirm(words: list[Word], box, raw: str, unit: str) -> None:
         ok = " ".join(raw.lower().split()) in " ".join(found.lower().split())
     else:
         ok = clean_number(found) == clean_number(raw)
+    return bool(ok), found
+
+
+def confirm(words: list[Word], box, raw: str, unit: str) -> None:
+    """The stored value must be what the page shows at that place."""
+    ok, found = matches(words, box, raw, unit)
     if not ok:
         raise PageError(f"The page shows '{found[:80]}' at the selected place, not '{raw}'.")
 

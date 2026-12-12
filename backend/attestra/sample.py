@@ -1,7 +1,7 @@
 """A fictional company with round numbers. Nothing here describes a real issuer."""
 import pymupdf
 
-from . import ledger, pages
+from . import ledger, note, pages, workflow
 from .fields import FIELDS, PROPOSAL
 
 LATEST_FY = 2026
@@ -16,6 +16,18 @@ _ISSUE = {
     "ISSUE.FRESH_AMOUNT": ("200", "CRORE"), "CAP.PRE_ISSUE_SHARES": ("5,00,00,000", "UNITS"),
     "CAP.PROMOTER_POST_SHARES": ("3,50,00,000", "UNITS"), "RATING.GRADE": ("BBB+", "UNITS"),
     "RATING.OUTLOOK": ("STABLE", "UNITS"),
+}
+_COMPANY = {
+    "ISSUE.SEGMENT": ("Mainboard", "UNITS"), "ISSUE.OPEN_DATE": ("Sample opening date", "UNITS"),
+    "ISSUE.CLOSE_DATE": ("Sample closing date", "UNITS"), "ISSUE.OFS_SHARES": ("10,00,000", "UNITS"),
+    "ISSUE.LEAD_MANAGERS": ("Sample Capital Advisors", "UNITS"), "ISSUE.OBJECTS": ("New sample factory", "UNITS"),
+    "ISSUER.BUSINESS": ("Makes sample optical parts", "UNITS"), "ISSUER.PROMOTERS": ("Sample Family Trust", "UNITS"),
+    "RISK.KEY_1": ("Depends on a few large customers", "UNITS"), "RISK.KEY_2": ("Imports key raw materials", "UNITS"),
+    "RISK.KEY_3": ("Working capital needs are high", "UNITS"), "ANCHOR.SHARES": ("12,00,000", "UNITS"),
+    "ANCHOR.PRICE": ("500", "UNITS"), "ANCHOR.TOP_NAME": ("Sample Growth Fund", "UNITS"),
+    "ANCHOR.TOP_SHARES": ("3,00,000", "UNITS"), "ANCHOR.MF_SHARES": ("4,80,000", "UNITS"),
+    "MARKET.SUBSCRIPTION": ("2.5", "UNITS"), "MARKET.PEER_PE": ("40", "UNITS"),
+    "RATING.AGENCY": ("Sample Ratings", "UNITS"), "RATING.DATE": ("Sample rating date", "UNITS"),
 }
 _BANK = {
     "ISSUER.INDUSTRY": ("Sample industry", "UNITS"), "ISSUER.GROUP": ("Sample group", "UNITS"),
@@ -52,7 +64,7 @@ def _pdf():
         p.insert_text((50, y), FIELDS[code].label, fontsize=11)
         for i, (x, value) in enumerate(zip(columns, values)):
             spots[(code, f"FY{LATEST_FY - i}")] = right(p, x, y, str(value))
-    for title, rows in (("Issue details", _ISSUE), ("Sample bank exposure summary", _BANK)):
+    for title, rows in (("Issue details", _ISSUE), ("Company, anchor and market details", _COMPANY), ("Sample bank exposure summary", _BANK)):
         p = page(title, "Amounts in crore. Prices in rupees.")
         for r, (code, (raw, _)) in enumerate(rows.items()):
             p.insert_text((50, 140 + r * 28), FIELDS[code].label, fontsize=11)
@@ -66,11 +78,11 @@ def load(s, actor, pending=True, proposal=None):
     doc = ledger.add_document(s, a, actor, FILENAME, "RHP", data)
     pdf = ledger.open_document(s, doc)
     rows = [(c, f"FY{LATEST_FY - i}", str(x), "CRORE") for c, xs in _YEARLY.items() for i, x in enumerate(xs)]
-    rows += [(c, "-", raw, scale) for c, (raw, scale) in (_ISSUE | _BANK).items()]
+    rows += [(c, "-", raw, scale) for c, (raw, scale) in (_ISSUE | _COMPANY | _BANK).items()]
     for code, period, raw, scale in rows:
         number, x, y = spots[(code, period)]
         words = pdf.words(number)
-        row = [w for w in words if w.y0 <= y <= w.y1 and w.x0 > 0.4]  # the value column, however many words it has
+        row = [w for w in words if w.y0 <= y <= w.y1 and w.x0 > 0.5]  # the value column
         if period != "-":
             row = [w for w in row if w.x0 <= x <= w.x1]
         found = pages.pick(words, [row[0].x0, row[0].y0, row[-1].x1, row[-1].y1])
@@ -79,6 +91,9 @@ def load(s, actor, pending=True, proposal=None):
                            document_id=doc.id, box=found["box"])
         if not (pending and (code, period) == PENDING):
             ledger.decide(s, a, actor, v.id, True)
+    for section, body in (("STRENGTHS", "Revenue and profit rose in each year shown, and cash exceeds a year of finance costs."),
+                          ("RISKS", "The table lists the key risks disclosed by the company.")):
+        note.save(s, workflow.load(s, a), actor, section, body)
     if proposal:
         v = ledger.propose(s, a, actor, PROPOSAL, "-", proposal, "CRORE", reason="Sample proposal")
         ledger.decide(s, a, actor, v.id, True)

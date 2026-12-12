@@ -1,10 +1,10 @@
-"""HTTP API. The X-User header is a stand-in for login: there is no authentication yet."""
+"""HTTP API. Sign-in uses an HttpOnly cookie, and every route that writes names the role it needs."""
 import json
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -12,13 +12,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import calc, ledger, pages, policy, sample, working
+from . import ai, auth, calc, conflicts, ledger, note, packs, pages, sample, scenario, workflow
 from .fields import FIELDS, OUTLOOKS, RATING_SCALE, expected_slots, years
 from .numbers import SCALES, NumberError, display
 
-
 MAX_UPLOAD = 80 * 1024 * 1024
+COOKIE = "attestra_session"
+TYPES = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 Box = Annotated[list[Annotated[float, Field(ge=0, le=1)]], Field(min_length=4, max_length=4)]
+Text = Annotated[str, Field(max_length=2000)]
 
 
 async def upload(request: Request) -> bytes:
@@ -31,185 +34,449 @@ async def upload(request: Request) -> bytes:
     return bytes(data)
 
 
+class SignIn(BaseModel):
+    name: str = Field(max_length=80)
+    password: str = Field(max_length=200)
+
+
+class Setup(SignIn):
+    test_accounts: bool = False
+
+
+class NewUser(SignIn):
+    role: str
+
+
 class NewAppraisal(BaseModel):
     company: str = Field(min_length=1, max_length=200, pattern=r"\S")
     latest_fy: int = Field(ge=2000, le=2100)
 
 
-class NewFact(BaseModel):
+class Cited(BaseModel):
     code: str
     period: str = "-"
-    raw: str = Field(max_length=60)
+    raw: str = Field(max_length=200)
     scale: str = "UNITS"
-    base_version: int = 0
     source: str = Field("", max_length=200)
     page: int | None = Field(None, ge=1, le=100000)
     row_label: str = Field("", max_length=200)
     column_header: str = Field("", max_length=200)
-    reason: str = Field("", max_length=2000)
     document_id: str | None = None
     box: Box | None = None
+
+
+class NewFact(Cited):
+    base_version: int = 0
+    reason: Text = ""
+
+
+class NotApplicable(BaseModel):
+    code: str
+    period: str = "-"
+    base_version: int = 0
+    reason: Text = ""
 
 
 class PickRequest(BaseModel):
     box: Box
 
 
-class Decision(BaseModel):
+class FactDecision(BaseModel):
     verified: bool
-    reason: str = Field("", max_length=2000)
+    reason: Text = ""
 
 
-def analyse(s, a):
-    facts = ledger.current(s, a.id)
-    values = ledger.eligible(facts)
-    results = calc.compute(values, a.latest_fy)
-    checks = policy.evaluate(values, results, a.latest_fy)
-    return facts, results, checks, policy.headline(checks)
+class Resolve(BaseModel):
+    choice: str
+    rationale: Text
+    fact_id: str
 
 
-def _fact(v, e):
-    f = FIELDS[v.code]
+class NoteText(BaseModel):
+    body: str = Field(max_length=10000)
+    base_version: int = 0
+
+
+class Remark(BaseModel):
+    text: Text = ""
+
+
+class Sign(Remark):
+    subject: str
+
+
+class Approve(Remark):
+    content_hash: str
+
+
+class ScenarioInput(BaseModel):
+    amount_crore: str = Field(max_length=30)
+    price: str = Field(max_length=30)
+    subscription: str = Field(max_length=30)
+
+
+class NewPack(BaseModel):
+    rules: dict[str, dict]
+    reason: Text
+
+
+def _fact(v, case):
+    f, e = FIELDS[v.code], case.evidence.get(v.id)
     warning = pages.header_warning(v.column_header, v.period) if f.yearly and v.column_header else None
     return {k: getattr(v, k) for k in ("id", "version_no", "status", "raw", "scale", "source", "page", "row_label",
                                        "column_header", "reason", "actor", "created_at")} | {
-        "display": display(Decimal(v.number), f.unit) if v.number is not None else v.raw,
+        "display": display(Decimal(v.number), f.unit) if v.number is not None else v.raw or "Not applicable",
         "missing_citation": ledger.missing_citation(v), "warning": warning,
+        "scanned": bool(e and (e.document_id, v.page) in case.scanned),
         "evidence": {"document_id": e.document_id, "box": json.loads(e.box) if e.box else None} if e else None}
 
 
 def view(s, a) -> dict:
-    facts, results, checks, head = analyse(s, a)
-    evidence = ledger.evidence(s, a.id)
-    events = ledger.audit_events(s, a.id)
-    warnings = []
-    low, high = facts.get(("PRICE.LOWER", "-")), facts.get(("PRICE.UPPER", "-"))
-    if low and high and Decimal(low.number) > Decimal(high.number):
-        warnings.append("The lower price is above the upper price.")
+    case = workflow.load(s, a)
+    pack, facts = case.pack, case.facts
+    submitted = case.state == "SUBMITTED"
     return {
         "id": a.id, "company": a.company, "is_sample": a.is_sample, "years": years(a.latest_fy),
+        "state": case.state, "version_no": case.version_no,
         "facts": [{"code": c, "period": p, "label": FIELDS[c].label, "section": FIELDS[c].section,
-                   "unit": FIELDS[c].unit, "current": _fact(facts[(c, p)], evidence.get(facts[(c, p)].id)) if (c, p) in facts else None}
+                   "unit": FIELDS[c].unit, "critical": FIELDS[c].critical,
+                   "current": _fact(facts[(c, p)], case) if (c, p) in facts else None}
                   for c, p in expected_slots(a.latest_fy)],
         "documents": [{k: getattr(d, k) for k in ("id", "filename", "kind", "page_count", "sha256")}
-                      for d in ledger.documents(s, a.id)],
+                      | {"as_of": case.infos[d.id].as_of if d.id in case.infos else None,
+                         "internal": d.kind in ledger.INTERNAL_KINDS} for d in case.documents],
         "results": [{"code": r.code, "label": calc.BY_CODE[r.code].label, "note": calc.BY_CODE[r.code].note,
                      "expr": calc.BY_CODE[r.code].expr, "scope": calc.BY_CODE[r.code].scope, "period": r.period,
                      "case": r.case, "status": r.status, "detail": r.detail, "inputs": r.inputs,
                      "display": display(r.value, calc.BY_CODE[r.code].unit) if r.value is not None else None}
-                    for r in results.values()],
-        "checks": [vars(c) | {"clause": policy.PACK["rules"][c.rule_id]["clause"]} for c in checks],
-        "policy": head | {"pack": f"{policy.PACK['name']} {policy.PACK['version']}", "source": policy.PACK["source"]},
-        "audit": {"intact": ledger.chain_intact(events), "events": [
-            {k: getattr(e, k) for k in ("seq", "actor", "action", "payload", "created_at", "hash")} for e in events]},
-        "warnings": warnings,
+                    for r in case.results.values()],
+        "checks": [vars(c) | {"clause": pack["rules"][c.rule_id]["clause"]} for c in case.checks],
+        "policy": case.head | {"pack": f"{pack['name']} {pack['version']}", "source": pack["source"],
+                               "confirmed": pack["confirmed"]},
+        "conflicts": [conflicts.as_json(c) for c in case.conflicts],
+        "exceptions": workflow.exceptions(case),
+        "note": note.as_json(case),
+        "review": {
+            "decisions": [{k: getattr(d, k) for k in ("version_no", "action", "comment", "actor", "created_at")}
+                          for d in case.decisions],
+            "content_hash": case.decisions[-1].content_hash if submitted else None,
+            "changed": submitted and case.decisions[-1].content_hash != workflow.content_hash(case),
+            "to_sign": workflow.to_sign(s, case) if submitted else [],
+            "editors": sorted(workflow.editors(s, case)),
+            "comments": [{k: getattr(c, k) for k in ("id", "version_no", "body", "actor", "created_at", "resolved_by")}
+                         for c in case.comments]},
+        "files": [{"version_no": f.version_no, "name": f.name, "sha256": f.sha256} for f in workflow.stored(s, a.id)],
+        "audit": {"intact": ledger.chain_intact(case.events), "events": [
+            {k: getattr(e, k) for k in ("seq", "actor", "action", "payload", "created_at", "hash")}
+            for e in case.events]},
     }
 
 
 def create_app(database_url: str | None = None) -> FastAPI:
-    app = FastAPI(title="Attestra")
+    app = FastAPI(title="Attestra", docs_url=None, redoc_url=None, openapi_url=None)
     engine = ledger.make_engine(database_url)
 
     def session():
         with Session(engine) as s:
             yield s
 
-    def user(x_user: Annotated[str, Header(min_length=1, max_length=80)]):
-        return x_user
+    Db = Annotated[Session, Depends(session)]
 
-    Db, User = Annotated[Session, Depends(session)], Annotated[str, Depends(user)]
+    def signed_in(s: Db, attestra_session: Annotated[str | None, Cookie()] = None) -> auth.User:
+        user = auth.who(s, attestra_session)
+        if not user:
+            raise HTTPException(401, "Sign in first.")
+        return user
 
-    def load(appraisal_id: str, s: Db):
+    def role(*allowed):
+        def check(user: Annotated[auth.User, Depends(signed_in)]) -> str:
+            if user.role not in allowed:
+                raise HTTPException(403, f"This needs the {' or '.join(r.lower() for r in allowed)} role.")
+            return user.name
+        return Annotated[str, Depends(check)]
+
+    Anyone = Annotated[auth.User, Depends(signed_in)]
+    Maker, Checker, Compliance, Admin = (role(r) for r in ("MAKER", "CHECKER", "COMPLIANCE", "ADMIN"))
+    Reader = role("MAKER", "CHECKER", "COMPLIANCE", "ADMIN")
+
+    def find(appraisal_id: str, s: Db, _: Reader):
         a = s.get(ledger.Appraisal, appraisal_id)
         if not a:
             raise HTTPException(404, "No such appraisal.")
         return a
 
-    Loaded = Annotated[ledger.Appraisal, Depends(load)]
+    Loaded = Annotated[ledger.Appraisal, Depends(find)]
+
+    def draft(a: Loaded, s: Db):
+        workflow.require_draft(s, a)
+        return a
+
+    Draft = Annotated[ledger.Appraisal, Depends(draft)]
+
+    def saved(s, a):
+        s.commit()
+        return view(s, a)
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        """Other sites, and other apps on this machine, may not act through the user's cookie."""
+        site = request.headers.get("sec-fetch-site", "none")
+        if request.method not in {"GET", "HEAD"} and site not in {"same-origin", "none"}:
+            return JSONResponse({"detail": "This request came from another site."}, 403)
+        return await call_next(request)
 
     @app.exception_handler(ledger.LedgerError)
     @app.exception_handler(NumberError)
     @app.exception_handler(pages.PageError)
     def rule_broken(_: Request, e: ValueError):
-        return JSONResponse({"detail": str(e)}, 409 if isinstance(e, ledger.StaleVersion) else 422)
+        status = 409 if isinstance(e, ledger.StaleVersion) else 503 if isinstance(e, ai.AiError) else 422
+        return JSONResponse({"detail": str(e)}, status)
 
     @app.exception_handler(IntegrityError)
     def raced(_: Request, e: IntegrityError):
         return JSONResponse({"detail": "Someone else changed this at the same time. Reload and try again."}, 409)
 
+    # Accounts
+
+    def start(s, request, name, password):
+        user, token = auth.sign_in(s, name, password)
+        s.commit()
+        r = JSONResponse({"name": user.name, "role": user.role})
+        r.set_cookie(COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True, samesite="strict",
+                     secure=request.url.scheme == "https")
+        return r
+
+    @app.get("/api/me")
+    def me(s: Db, attestra_session: Annotated[str | None, Cookie()] = None):
+        user = auth.who(s, attestra_session)
+        return {"needs_setup": auth.needs_setup(s), "user": {"name": user.name, "role": user.role} if user else None}
+
+    @app.post("/api/setup", status_code=201)
+    def setup(body: Setup, s: Db, request: Request):
+        admin = auth.setup(s, body.name, body.password, body.test_accounts)
+        return start(s, request, admin.name, body.password)
+
+    @app.post("/api/login")
+    def login(body: SignIn, s: Db, request: Request):
+        return start(s, request, body.name, body.password)
+
+    @app.post("/api/logout")
+    def logout(s: Db, attestra_session: Annotated[str | None, Cookie()] = None):
+        auth.sign_out(s, attestra_session)
+        s.commit()
+        r = JSONResponse({})
+        r.delete_cookie(COOKIE)
+        return r
+
+    @app.get("/api/users")
+    def users(s: Db, _: Admin):
+        return [{"name": u.name, "role": u.role} for u in s.scalars(select(auth.User).order_by(auth.User.name))]
+
+    @app.post("/api/users", status_code=201)
+    def add_user(body: NewUser, s: Db, who: Admin):
+        auth.add_user(s, body.name, body.role, body.password)
+        s.commit()
+        return users(s, who)
+
     @app.get("/api/meta")
-    def meta():
-        return {"scales": list(SCALES), "ratings": RATING_SCALE, "outlooks": OUTLOOKS, "kinds": ledger.KINDS}
+    def meta(_: Anyone):
+        return {"scales": list(SCALES), "ratings": RATING_SCALE, "outlooks": OUTLOOKS, "kinds": ledger.KINDS,
+                "dated_kinds": sorted(ledger.DATED_KINDS), "roles": auth.ROLES}
+
+    # Policy versions
+
+    @app.get("/api/policy")
+    def policy_versions(s: Db, _: Reader):
+        return {"current": packs.current(s), "versions": packs.history(s)}
+
+    @app.post("/api/policy", status_code=201)
+    def propose_policy(body: NewPack, s: Db, who: Compliance):
+        packs.propose(s, who, body.rules, body.reason)
+        s.commit()
+        return policy_versions(s, who)
+
+    @app.post("/api/policy/{pack_id}/approve")
+    def approve_policy(pack_id: str, s: Db, who: Compliance):
+        packs.approve(s, who, pack_id)
+        s.commit()
+        return policy_versions(s, who)
+
+    # Appraisals
 
     @app.get("/api/appraisals")
-    def index(s: Db):
-        return [{"id": a.id, "company": a.company, "is_sample": a.is_sample, "latest_fy": a.latest_fy,
-                 "created_at": a.created_at}
-                for a in s.scalars(select(ledger.Appraisal).order_by(ledger.Appraisal.created_at.desc()))]
+    def index(s: Db, user: Anyone):
+        out = []
+        for a in s.scalars(select(ledger.Appraisal).order_by(ledger.Appraisal.created_at.desc())):
+            approved = any(d.action == "APPROVED" for d in workflow.decisions(s, a.id))
+            if user.role != "VIEWER" or approved:
+                out.append({"id": a.id, "company": a.company, "is_sample": a.is_sample, "latest_fy": a.latest_fy,
+                            "created_at": a.created_at, "state": workflow.load_state(s, a), "approved": approved})
+        return out
 
     @app.post("/api/appraisals", status_code=201)
-    def create(body: NewAppraisal, s: Db, who: User):
-        a = ledger.create_appraisal(s, body.company.strip(), body.latest_fy, who)
-        s.commit()
-        return view(s, a)
+    def create(body: NewAppraisal, s: Db, who: Maker):
+        return saved(s, ledger.create_appraisal(s, body.company.strip(), body.latest_fy, who))
 
     @app.post("/api/sample", status_code=201)
-    def create_sample(s: Db, who: User):
-        a = sample.load(s, who)
-        s.commit()
-        return view(s, a)
+    def create_sample(s: Db, who: Maker):
+        return saved(s, sample.load(s, who))
 
     @app.get("/api/appraisals/{appraisal_id}")
     def show(a: Loaded, s: Db):
         return view(s, a)
 
+    @app.get("/api/appraisals/{appraisal_id}/files/{name}")
+    def download(appraisal_id: str, name: str, s: Db, user: Anyone, version: int | None = None):
+        """Approved files come from storage. Drafts are built on request. Viewers get approved notes only."""
+        viewer = user.role == "VIEWER"
+        if viewer and name != "IC_Note.docx":
+            raise HTTPException(403, "Viewers can open approved notes only.")
+        a = find(appraisal_id, s, user.name)
+        kept = [f for f in workflow.stored(s, a.id) if f.name == name and version in (None, f.version_no)]
+        if kept and (viewer or version or workflow.load_state(s, a) == "APPROVED"):
+            data, label = kept[-1].content, f"v{kept[-1].version_no}"
+        elif viewer or version:
+            raise HTTPException(404, "There is no approved file.")
+        else:
+            case = workflow.load(s, a)
+            data, label = workflow.files(case).get(name), f"v{case.version_no}_DRAFT"
+            if data is None:
+                raise HTTPException(404, "No such file.")
+        stem, ext = name.rsplit(".", 1)
+        return Response(data, media_type=TYPES[ext],
+                        headers={"Content-Disposition": f'attachment; filename="{stem}_{label}.{ext}"'})
+
+    # Documents
+
     @app.post("/api/appraisals/{appraisal_id}/documents", status_code=201)
-    def add_document(a: Loaded, s: Db, who: User, data: Annotated[bytes, Depends(upload)],
-                     filename: Annotated[str, Query(min_length=1, max_length=200)], kind: str):
-        ledger.add_document(s, a, who, filename, kind, data)
-        s.commit()
-        return view(s, a)
+    def add_document(a: Draft, s: Db, who: Maker, data: Annotated[bytes, Depends(upload)],
+                     filename: Annotated[str, Query(min_length=1, max_length=200)], kind: str,
+                     as_of: Annotated[str | None, Query(max_length=40)] = None):
+        ledger.add_document(s, a, who, filename, kind, data, as_of)
+        return saved(s, a)
 
-    def pdf(a: Loaded, document_id: str, s: Db):
-        return ledger.open_document(s, ledger.find_document(s, a, document_id))
+    def document(a: Loaded, document_id: str, s: Db):
+        return ledger.find_document(s, a, document_id)
 
-    OpenPdf = Annotated[pages.Pdf, Depends(pdf)]
+    Doc = Annotated[ledger.Document, Depends(document)]
+    DOC = "/api/appraisals/{appraisal_id}/documents/{document_id}"
 
-    @app.get("/api/appraisals/{appraisal_id}/documents/{document_id}/search")
-    def search(doc: OpenPdf, q: Annotated[str, Query(max_length=200)]):
-        return doc.search(q)
+    @app.get(DOC + "/search")
+    def search(doc: Doc, s: Db, q: Annotated[str, Query(max_length=200)]):
+        return ledger.open_document(s, doc).search(q)
 
-    @app.get("/api/appraisals/{appraisal_id}/documents/{document_id}/pages/{number}")
-    def words(doc: OpenPdf, number: int):
-        return [[round(v, 5) for v in w[:4]] for w in doc.words(number)]
+    @app.get(DOC + "/pages/{number}")
+    def words(doc: Doc, s: Db, number: int):
+        return [[round(v, 5) for v in w[:4]] for w in ledger.page_words(s, doc, number)]
 
-    @app.get("/api/appraisals/{appraisal_id}/documents/{document_id}/pages/{number}/image")
-    def image(doc: OpenPdf, number: int):
-        return Response(doc.png(number), media_type="image/png",
-                        headers={"Cache-Control": "private, max-age=86400, immutable"})
+    @app.get(DOC + "/pages/{number}/image")
+    def image(doc: Doc, s: Db, number: int):
+        return Response(ledger.open_document(s, doc).png(number), media_type="image/png",
+                        headers={"Cache-Control": "private, no-store"})
 
-    @app.post("/api/appraisals/{appraisal_id}/documents/{document_id}/pages/{number}/pick")
-    def pick(doc: OpenPdf, number: int, body: PickRequest):
-        return pages.pick(doc.words(number), body.box)
+    @app.post(DOC + "/pages/{number}/pick")
+    def pick(doc: Doc, s: Db, number: int, body: PickRequest):
+        return pages.pick(ledger.page_words(s, doc, number), body.box)
+
+    @app.post(DOC + "/pages/{number}/ocr")
+    def ocr(a: Draft, doc: Doc, s: Db, who: Maker, number: int):
+        ledger.read_scan(s, a, who, doc, number)
+        return saved(s, a)
+
+    @app.post(DOC + "/extract")
+    def extract(a: Draft, doc: Doc, s: Db, who: Maker):
+        requests = ai.gather(s, a, doc)
+        s.commit()  # nothing stays open while the AI service works
+        found = ai.search(requests)
+        workflow.require_draft(s, a)
+        summary = ai.store(s, a, who, doc, found)
+        return {"summary": summary, "appraisal": saved(s, a)}
+
+    # Facts and conflicts
 
     @app.post("/api/appraisals/{appraisal_id}/facts", status_code=201)
-    def propose(a: Loaded, body: NewFact, s: Db, who: User):
+    def propose(a: Draft, body: NewFact, s: Db, who: Maker):
         ledger.propose(s, a, who, **body.model_dump())
-        s.commit()
-        return view(s, a)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/facts/not-applicable", status_code=201)
+    def not_applicable(a: Draft, body: NotApplicable, s: Db, who: Maker):
+        ledger.not_applicable(s, a, who, **body.model_dump())
+        return saved(s, a)
 
     @app.post("/api/appraisals/{appraisal_id}/facts/{version_id}/decision")
-    def decide(a: Loaded, version_id: str, body: Decision, s: Db, who: User):
+    def decide(a: Draft, version_id: str, body: FactDecision, s: Db, who: Maker):
         ledger.decide(s, a, who, version_id, body.verified, body.reason)
-        s.commit()
-        return view(s, a)
+        return saved(s, a)
 
-    @app.get("/api/appraisals/{appraisal_id}/working.xlsx")
-    def download(a: Loaded, s: Db):
-        data = working.build(a, *analyse(s, a), ledger.audit_events(s, a.id)[-1].hash, ledger.evidence(s, a.id),
-                             ledger.documents(s, a.id))
-        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": 'attachment; filename="IPO_Working_DRAFT.xlsx"'})
+    @app.post("/api/appraisals/{appraisal_id}/second-sources", status_code=201)
+    def second_source(a: Draft, body: Cited, s: Db, who: Maker):
+        conflicts.add(s, a, who, **body.model_dump())
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/second-sources/{alternative_id}/resolve")
+    def resolve(a: Draft, alternative_id: str, body: Resolve, s: Db, who: Maker):
+        conflicts.resolve(s, a, who, packs.current(s), alternative_id, body.choice, body.rationale, body.fact_id)
+        return saved(s, a)
+
+    # Note and scenarios
+
+    @app.post("/api/appraisals/{appraisal_id}/note/{section}")
+    def save_note(a: Draft, section: str, body: NoteText, s: Db, who: Maker):
+        note.save(s, workflow.load(s, a), who, section, body.body, base_version=body.base_version)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/note/{section}/draft")
+    def draft_note(a: Draft, section: str, s: Db, who: Maker):
+        case = workflow.load(s, a)
+        base = case.notes[section].version_no if section in case.notes else 0
+        request = ai.draft_request(case, section)
+        s.commit()
+        text = ai.draft(request, a.latest_fy)
+        workflow.require_draft(s, a)
+        note.save(s, workflow.load(s, a), who, section, text, origin="AI", base_version=base)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/scenario")
+    def run_scenario(a: Loaded, body: ScenarioInput, s: Db):
+        return scenario.run(workflow.load(s, a), body.amount_crore, body.price, body.subscription)
+
+    # Review
+
+    @app.post("/api/appraisals/{appraisal_id}/submit")
+    def submit(a: Loaded, body: Remark, s: Db, who: Maker):
+        workflow.submit(s, a, who, body.text)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/return")
+    def send_back(a: Loaded, body: Remark, s: Db, who: Checker):
+        workflow.send_back(s, a, who, body.text)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/confirm")
+    def confirm(a: Loaded, body: Sign, s: Db, who: Checker):
+        workflow.sign(s, a, who, body.subject, body.text)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/approve")
+    def approve(a: Loaded, body: Approve, s: Db, who: Checker):
+        workflow.approve(s, a, who, body.content_hash, body.text)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/reopen")
+    def reopen(a: Loaded, body: Remark, s: Db, who: Checker):
+        workflow.reopen(s, a, who, body.text)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/comments", status_code=201)
+    def comment(a: Loaded, body: Remark, s: Db, who: Checker):
+        workflow.add_comment(s, a, who, body.text)
+        return saved(s, a)
+
+    @app.post("/api/appraisals/{appraisal_id}/comments/{comment_id}/settle")
+    def settle(a: Draft, comment_id: str, s: Db, who: Maker):
+        workflow.settle_comment(s, a, who, comment_id)
+        return saved(s, a)
 
     ui = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if ui.is_dir():

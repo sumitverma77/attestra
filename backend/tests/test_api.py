@@ -62,5 +62,5 @@ def test_facts_of_another_appraisal_are_out_of_reach(client):
 
 def test_working_downloads(client):
     v = view(client.post("/api/sample"))
-    r = client.get(f"/api/appraisals/{v['id']}/working.xlsx")
+    r = client.get(f"/api/appraisals/{v['id']}/files/IPO_Working.xlsx")
     assert r.status_code == 200 and r.content[:2] == b"PK"

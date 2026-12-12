@@ -28,13 +28,13 @@ class Base(DeclarativeBase):
     pass
 
 
-def _id():
+def new_id():
     return uuid.uuid4().hex
 
 
 class Appraisal(Base):
     __tablename__ = "appraisal"
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     company: Mapped[str] = mapped_column(String(200))
     latest_fy: Mapped[int] = mapped_column(Integer)
     is_sample: Mapped[bool] = mapped_column(default=False)
@@ -46,12 +46,12 @@ class FactVersion(Base):
     """Never updated. Verifying or rejecting a fact appends a new version."""
     __tablename__ = "fact_version"
     __table_args__ = (UniqueConstraint("appraisal_id", "code", "period", "version_no"),)
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     appraisal_id: Mapped[str] = mapped_column(ForeignKey("appraisal.id"), index=True)
     code: Mapped[str] = mapped_column(String(40))
     period: Mapped[str] = mapped_column(String(10))
     version_no: Mapped[int] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(12))  # PROPOSED, VERIFIED, REJECTED
+    status: Mapped[str] = mapped_column(String(16))  # PROPOSED, VERIFIED, REJECTED, NOT_APPLICABLE
     raw: Mapped[str] = mapped_column(String(200))
     scale: Mapped[str] = mapped_column(String(10))
     number: Mapped[str | None] = mapped_column(Text)  # exact decimal text, in rupees or shares
@@ -68,7 +68,7 @@ class Document(Base):
     """An uploaded PDF, kept exactly as received."""
     __tablename__ = "document"
     __table_args__ = (UniqueConstraint("appraisal_id", "sha256"),)
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     appraisal_id: Mapped[str] = mapped_column(ForeignKey("appraisal.id"), index=True)
     filename: Mapped[str] = mapped_column(String(200))
     kind: Mapped[str] = mapped_column(String(40))
@@ -87,10 +87,25 @@ class Evidence(Base):
     box: Mapped[str | None] = mapped_column(Text)  # JSON [x0, y0, x1, y1] as fractions of the page
 
 
+class DocumentInfo(Base):
+    __tablename__ = "document_info"
+    document_id: Mapped[str] = mapped_column(ForeignKey("document.id"), primary_key=True)
+    as_of: Mapped[str | None] = mapped_column(String(40))  # when changeable data was taken
+
+
+class OcrPage(Base):
+    """Words read from a scanned page. Stored once, so a match means the same thing later."""
+    __tablename__ = "ocr_page"
+    document_id: Mapped[str] = mapped_column(ForeignKey("document.id"), primary_key=True)
+    page: Mapped[int] = mapped_column(Integer, primary_key=True)
+    words: Mapped[str] = mapped_column(Text)  # JSON [[x0, y0, x1, y1, text], ...]
+    confidence: Mapped[str] = mapped_column(String(8))
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_event"
     __table_args__ = (UniqueConstraint("appraisal_id", "seq"),)
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     appraisal_id: Mapped[str] = mapped_column(ForeignKey("appraisal.id"), index=True)
     seq: Mapped[int] = mapped_column(Integer)
     actor: Mapped[str] = mapped_column(String(80))
@@ -101,10 +116,13 @@ class AuditEvent(Base):
     hash: Mapped[str] = mapped_column(String(64))
 
 
+APPEND_ONLY = (FactVersion, AuditEvent, Document, DocumentInfo, Evidence, OcrPage)  # other modules add their own tables
+
+
 @event.listens_for(Session, "before_flush")
 def _append_only(session, *_):
     for obj in [*session.dirty, *session.deleted]:
-        if isinstance(obj, (FactVersion, AuditEvent, Document, Evidence)):
+        if isinstance(obj, APPEND_ONLY):
             raise LedgerError(f"{type(obj).__name__} is append-only.")
 
 
@@ -116,7 +134,7 @@ def make_engine(url: str | None = None):
     return engine
 
 
-def _now():
+def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
@@ -133,7 +151,7 @@ def record(s: Session, appraisal_id: str, actor: str, action: str, **payload):
     last = s.scalars(select(AuditEvent).where(AuditEvent.appraisal_id == appraisal_id)
                      .order_by(AuditEvent.seq.desc()).limit(1)).first()
     e = AuditEvent(appraisal_id=appraisal_id, seq=last.seq + 1 if last else 1, actor=actor, action=action,
-                   payload=json.dumps(payload, sort_keys=True, ensure_ascii=False), created_at=_now(),
+                   payload=json.dumps(payload, sort_keys=True, ensure_ascii=False), created_at=now(),
                    prev_hash=last.hash if last else "0" * 64)
     e.hash = _hash(e)
     s.add(e)
@@ -150,7 +168,7 @@ def chain_intact(events: list[AuditEvent]) -> bool:
 
 
 def create_appraisal(s, company, latest_fy, actor, is_sample=False) -> Appraisal:
-    a = Appraisal(company=company, latest_fy=latest_fy, created_by=actor, created_at=_now(), is_sample=is_sample)
+    a = Appraisal(company=company, latest_fy=latest_fy, created_by=actor, created_at=now(), is_sample=is_sample)
     s.add(a)
     s.flush()
     record(s, a.id, actor, "APPRAISAL_CREATED", company=company, latest_fy=latest_fy)
@@ -165,6 +183,8 @@ def current(s, appraisal_id) -> dict[tuple[str, str], FactVersion]:
 
 KINDS = ["RHP", "Anchor letter", "NSE data", "Price band advertisement", "Rating rationale", "Investment Policy",
          "Exposure summary", "Other"]
+INTERNAL_KINDS = {"Investment Policy", "Exposure summary"}  # never sent to an AI service or shown to viewers
+DATED_KINDS = {"NSE data", "Exposure summary"}
 
 
 def documents(s, appraisal_id) -> list[Document]:
@@ -182,20 +202,63 @@ def find_document(s, a, document_id) -> Document:
     return doc
 
 
-def add_document(s, a, actor, filename, kind, data: bytes) -> Document:
+def add_document(s, a, actor, filename, kind, data: bytes, as_of: str | None = None) -> Document:
     if kind not in KINDS:
         raise LedgerError(f"Unknown document type '{kind}'.")
+    if kind in DATED_KINDS and not as_of:
+        raise LedgerError(f"Give the date and time this {kind} was taken.")
+    if as_of:
+        try:
+            taken = datetime.fromisoformat(as_of)
+        except ValueError:
+            raise LedgerError("The date and time is not valid.") from None
+        taken = taken if taken.tzinfo else taken.replace(tzinfo=timezone.utc)
+        if taken > datetime.now(timezone.utc):
+            raise LedgerError("The date and time is in the future.")
+        as_of = taken.astimezone(timezone.utc).isoformat(timespec="seconds")
     sha = hashlib.sha256(data).hexdigest()
     same = next((d for d in documents(s, a.id) if d.sha256 == sha), None)
     if same:
         raise LedgerError(f"This file is already uploaded as '{same.filename}'.")
     doc = Document(appraisal_id=a.id, filename=filename, kind=kind, sha256=sha, content=data, actor=actor,
-                   page_count=pages.Pdf(data).doc.page_count, created_at=_now())
+                   page_count=pages.Pdf(data).doc.page_count, created_at=now())
     s.add(doc)
     s.flush()
     record(s, a.id, actor, "DOCUMENT_ADDED", document_id=doc.id, filename=filename, kind=kind, sha256=sha,
-           pages=doc.page_count)
+           pages=doc.page_count, as_of=as_of)
+    s.add(DocumentInfo(document_id=doc.id, as_of=as_of))
     return doc
+
+
+def infos(s, appraisal_id) -> dict[str, DocumentInfo]:
+    rows = s.scalars(select(DocumentInfo).join(Document, Document.id == DocumentInfo.document_id)
+                     .where(Document.appraisal_id == appraisal_id))
+    return {i.document_id: i for i in rows}
+
+
+def page_words(s, doc: Document, number: int) -> list[pages.Word]:
+    """The page's own text or, for a scan that has been read, the OCR text."""
+    words = open_document(s, doc).words(number)
+    if not words and (ocr := s.get(OcrPage, (doc.id, number))):
+        words = [pages.Word(*w) for w in json.loads(ocr.words)]
+    return words
+
+
+def read_scan(s, a, actor, doc: Document, number: int):
+    if page_words(s, doc, number):
+        raise LedgerError("This page already has readable text.")
+    words, confidence = pages.ocr(open_document(s, doc).png(number))
+    if not words:
+        raise LedgerError("No text was found on this page.")
+    s.add(OcrPage(document_id=doc.id, page=number, words=json.dumps(words, ensure_ascii=False),
+                  confidence=f"{confidence:.2f}"))
+    record(s, a.id, actor, "SCAN_READ", document_sha256=doc.sha256, page=number, confidence=f"{confidence:.2f}")
+
+
+def scanned(s, appraisal_id) -> set[tuple[str, int]]:
+    rows = s.execute(select(OcrPage.document_id, OcrPage.page).join(Document, Document.id == OcrPage.document_id)
+                     .where(Document.appraisal_id == appraisal_id))
+    return {tuple(r) for r in rows}
 
 
 def evidence(s, appraisal_id) -> dict[str, Evidence]:
@@ -226,9 +289,9 @@ def _clean(code, raw, scale) -> tuple[str, str, str | None]:
     return raw, scale, format(n, "f")
 
 
-def _append(s, a, action, actor, previous, doc=None, box=None, **data) -> FactVersion:
+def append_version(s, a, action, actor, previous, doc=None, box=None, **data) -> FactVersion:
     v = FactVersion(appraisal_id=a.id, version_no=previous.version_no + 1 if previous else 1,
-                    actor=actor, created_at=_now(), **data)
+                    actor=actor, created_at=now(), **data)
     s.add(v)
     s.flush()
     if doc:
@@ -239,29 +302,50 @@ def _append(s, a, action, actor, previous, doc=None, box=None, **data) -> FactVe
     return v
 
 
-def propose(s, a, actor, code, period, raw, scale="UNITS", base_version=0, source="", page=None,
-            row_label="", column_header="", reason="", document_id=None, box=None) -> FactVersion:
+def prepare(s, a, code, period, raw, scale="UNITS", source="", page=None, row_label="", column_header="",
+            document_id=None, box=None) -> dict:
+    """Check a value and its citation. Used for facts and for second sources."""
     if (code, period) not in expected_slots(a.latest_fy):
         raise LedgerError(f"{code} {period} is not a field of this appraisal.")
-    previous = current(s, a.id).get((code, period))
-    if (previous.version_no if previous else 0) != base_version:
-        raise StaleVersion("This fact changed since you opened it. Reload and try again.")
-    if previous and not reason.strip():
-        raise LedgerError("Give a reason for changing an existing value.")
     raw, scale, number = _clean(code, raw, scale)
     doc = find_document(s, a, document_id) if document_id else None
     if doc:
         source = doc.filename
         if page is None:
             raise LedgerError("Give the page in the linked document.")
-        words = open_document(s, doc).words(page)  # also refuses a page that does not exist
+        words = page_words(s, doc, page)  # also refuses a page that does not exist
         if box:
             pages.confirm(words, box, raw, FIELDS[code].unit)
     elif box:
         raise LedgerError("A place on a page needs a linked document.")
-    return _append(s, a, "FACT_PROPOSED", actor, previous, doc, json.dumps(box) if box else None, code=code, period=period, status="PROPOSED", raw=raw,
-                   scale=scale, number=number, source=source.strip(), page=page, row_label=row_label.strip(),
-                   column_header=column_header.strip(), reason=reason.strip())
+    return {"code": code, "period": period, "raw": raw, "scale": scale, "number": number, "source": source.strip(),
+            "page": page, "row_label": row_label.strip(), "column_header": column_header.strip(), "doc": doc,
+            "box": json.dumps(box) if box else None}
+
+
+def _previous(s, a, code, period, base_version, reason) -> FactVersion | None:
+    previous = current(s, a.id).get((code, period))
+    if (previous.version_no if previous else 0) != base_version:
+        raise StaleVersion("This fact changed since you opened it. Reload and try again.")
+    if previous and not reason.strip():
+        raise LedgerError("Give a reason for changing an existing value.")
+    return previous
+
+
+def propose(s, a, actor, code, period, raw, scale="UNITS", base_version=0, reason="", **data) -> FactVersion:
+    checked = prepare(s, a, code, period, raw, scale, **data)
+    previous = _previous(s, a, code, period, base_version, reason)
+    return append_version(s, a, "FACT_PROPOSED", actor, previous, status="PROPOSED", reason=reason.strip(), **checked)
+
+
+def not_applicable(s, a, actor, code, period, base_version, reason) -> FactVersion:
+    if (code, period) not in expected_slots(a.latest_fy) or code == PROPOSAL:
+        raise LedgerError("This field cannot be marked as not applicable.")
+    if not reason.strip():
+        raise LedgerError("Say why this does not apply.")
+    previous = _previous(s, a, code, period, base_version, reason)
+    return append_version(s, a, "FACT_NOT_APPLICABLE", actor, previous, code=code, period=period,
+                          status="NOT_APPLICABLE", raw="", scale="UNITS", number=None, reason=reason.strip())
 
 
 def missing_citation(v: FactVersion) -> list[str]:
@@ -286,7 +370,7 @@ def decide(s, a, actor, version_id, verified: bool, reason="") -> FactVersion:
     if not verified and not reason.strip():
         raise LedgerError("Give a reason for rejecting this fact.")
     e = s.get(Evidence, v.id)
-    return _append(s, a, "FACT_VERIFIED" if verified else "FACT_REJECTED", actor, v,
+    return append_version(s, a, "FACT_VERIFIED" if verified else "FACT_REJECTED", actor, v,
                    s.get(Document, e.document_id) if e else None, e.box if e else None, code=v.code, period=v.period,
                    status="VERIFIED" if verified else "REJECTED", raw=v.raw, scale=v.scale, number=v.number,
                    source=v.source, page=v.page, row_label=v.row_label, column_header=v.column_header,
@@ -300,5 +384,5 @@ def eligible(facts: dict[tuple[str, str], FactVersion]) -> dict[tuple[str, str],
         if v.status == "VERIFIED":
             out[slot] = Value(Decimal(v.number) if v.number is not None else None, v.raw, v.id)
         else:
-            out[slot] = Value(version_id=v.id, reason="UNVERIFIED" if v.status == "PROPOSED" else "REJECTED")
+            out[slot] = Value(version_id=v.id, reason="UNVERIFIED" if v.status == "PROPOSED" else v.status)
     return out

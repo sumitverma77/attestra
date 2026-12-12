@@ -11,16 +11,25 @@ class Field:
     code: str
     label: str
     section: str
-    unit: str  # INR, INR_PER_SHARE, SHARES, RATING, OUTLOOK, TEXT
+    unit: str  # INR, INR_PER_SHARE, SHARES, X (times), RATING, OUTLOOK, TEXT
     yearly: bool = False
     may_be_negative: bool = False
+    critical: bool = True  # must be settled before submission
 
     @property
     def numeric(self) -> bool:
-        return self.unit in {"INR", "INR_PER_SHARE", "SHARES"}
+        return self.unit in {"INR", "INR_PER_SHARE", "SHARES", "X"}
 
 
 PROPOSAL = "PROP.APPLICATION_AMOUNT"
+INTERNAL = {"Exposure", "Proposal"}  # sections built from the bank's own data
+
+
+def _extra(code, label, section, unit="TEXT"):
+    """A field the note reports when it is available. Missing it is an exception, not a blocker."""
+    return Field(code, label, section, unit, critical=False)
+
+
 _F = [
     Field("FIN.REV_OPS", "Revenue from operations", "Financials", "INR", True),
     Field("FIN.OTHER_INCOME", "Other income", "Financials", "INR", True),
@@ -37,6 +46,26 @@ _F = [
     Field("ISSUE.FRESH_AMOUNT", "Fresh issue amount", "Issue", "INR"),
     Field("CAP.PRE_ISSUE_SHARES", "Pre-issue equity shares", "Issue", "SHARES"),
     Field("CAP.PROMOTER_POST_SHARES", "Promoter group shares after the issue", "Issue", "SHARES"),
+    _extra("ISSUE.SEGMENT", "Listing segment", "Issue"),
+    _extra("ISSUE.OPEN_DATE", "Issue opens", "Issue"),
+    _extra("ISSUE.CLOSE_DATE", "Issue closes", "Issue"),
+    _extra("ISSUE.OFS_SHARES", "Offer for sale shares", "Issue", "SHARES"),
+    _extra("ISSUE.LEAD_MANAGERS", "Lead managers", "Issue"),
+    _extra("ISSUE.OBJECTS", "Main object of the issue", "Issue"),
+    _extra("ISSUER.BUSINESS", "Business", "Company"),
+    _extra("ISSUER.PROMOTERS", "Promoters", "Company"),
+    _extra("RISK.KEY_1", "Key risk 1", "Company"),
+    _extra("RISK.KEY_2", "Key risk 2", "Company"),
+    _extra("RISK.KEY_3", "Key risk 3", "Company"),
+    _extra("ANCHOR.SHARES", "Anchor shares allotted", "Anchor", "SHARES"),
+    _extra("ANCHOR.PRICE", "Anchor price", "Anchor", "INR_PER_SHARE"),
+    _extra("ANCHOR.TOP_NAME", "Largest anchor investor", "Anchor"),
+    _extra("ANCHOR.TOP_SHARES", "Shares of the largest anchor investor", "Anchor", "SHARES"),
+    _extra("ANCHOR.MF_SHARES", "Anchor shares to mutual funds", "Anchor", "SHARES"),
+    _extra("MARKET.SUBSCRIPTION", "Subscription", "Market", "X"),
+    _extra("MARKET.PEER_PE", "Peer average P/E", "Market", "X"),
+    _extra("RATING.AGENCY", "Rating agency", "Rating"),
+    _extra("RATING.DATE", "Rating date", "Rating"),
     Field("RATING.GRADE", "Credit rating", "Rating", "RATING"),
     Field("RATING.OUTLOOK", "Rating outlook", "Rating", "OUTLOOK"),
     Field("ISSUER.INDUSTRY", "Bank's industry classification", "Exposure", "TEXT"),
@@ -63,4 +92,4 @@ def expected_slots(latest_fy: int) -> list[tuple[str, str]]:
 
 def describe(code: str, period: str, reason: str) -> str:
     """For example: 'Profit for the year FY2026: unverified'."""
-    return f"{FIELDS[code].label}{'' if period == '-' else ' ' + period}: {reason.lower()}"
+    return f"{FIELDS[code].label}{'' if period == '-' else ' ' + period}: {reason.lower().replace('_', ' ')}"

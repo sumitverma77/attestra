@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 from attestra import ledger
 from attestra.api import create_app
 
+PASSWORD = "test-password"
+
 
 @pytest.fixture
 def url(tmp_path):
@@ -31,5 +33,25 @@ def s(url):
 
 
 @pytest.fixture
-def client(url):
-    return TestClient(create_app(url), headers={"X-User": "analyst.a"})
+def people(url):
+    """One signed-in client per role, created on first use."""
+    app, clients = create_app(url), {}
+    admin = TestClient(app)
+    admin.post("/api/setup", json={"name": "admin", "password": PASSWORD, "test_accounts": True})
+
+    def person(name):
+        if name == "admin":
+            return admin
+        if name == "nobody":
+            return TestClient(app)
+        if name not in clients:
+            clients[name] = TestClient(app)
+            assert clients[name].post("/api/login", json={"name": name, "password": PASSWORD}).status_code == 200
+        return clients[name]
+
+    return person
+
+
+@pytest.fixture
+def client(people):
+    return people("maker")

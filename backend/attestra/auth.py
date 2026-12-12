@@ -1,0 +1,99 @@
+"""Accounts, passwords and sign-in sessions."""
+import hashlib
+import hmac
+import secrets
+import time
+
+from sqlalchemy import Float, String, func, select
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .ledger import Base, LedgerError, now
+
+ROLES = ["MAKER", "CHECKER", "COMPLIANCE", "VIEWER", "ADMIN"]
+TEST_ACCOUNTS = {"maker": "MAKER", "checker": "CHECKER", "compliance1": "COMPLIANCE", "compliance2": "COMPLIANCE",
+                 "viewer": "VIEWER"}
+SESSION_SECONDS = 12 * 3600
+MAX_FAILURES, LOCK_SECONDS = 5, 300
+_failures: dict[str, list[float]] = {}
+
+
+class User(Base):
+    __tablename__ = "app_user"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    role: Mapped[str] = mapped_column(String(12))
+    password: Mapped[str] = mapped_column(String(200))  # salt$scrypt hash
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
+class Login(Base):
+    __tablename__ = "login_session"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(40))
+    expires: Mapped[float] = mapped_column(Float)
+
+
+def _scrypt(password: str, salt: str) -> str:
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex()
+
+
+def add_user(s, name: str, role: str, password: str) -> User:
+    name = name.strip().lower()
+    if not name.replace(".", "").replace("-", "").isalnum() or len(name) > 40:
+        raise LedgerError("A user name may use letters, digits, dots and hyphens, up to 40 characters.")
+    if role not in ROLES:
+        raise LedgerError(f"Unknown role '{role}'.")
+    if len(password) < 8:
+        raise LedgerError("Use a password of at least 8 characters.")
+    if s.get(User, name):
+        raise LedgerError(f"There is already a user called '{name}'.")
+    salt = secrets.token_hex(16)
+    user = User(name=name, role=role, password=f"{salt}${_scrypt(password, salt)}", created_at=now())
+    s.add(user)
+    s.flush()
+    return user
+
+
+def needs_setup(s) -> bool:
+    return s.scalar(select(func.count()).select_from(User)) == 0
+
+
+def setup(s, name: str, password: str, test_accounts: bool) -> User:
+    if not needs_setup(s):
+        raise LedgerError("Accounts are already set up.")
+    admin = add_user(s, name, "ADMIN", password)
+    for other, role in (TEST_ACCOUNTS.items() if test_accounts else ()):
+        if other != admin.name:
+            add_user(s, other, role, password)
+    return admin
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def sign_in(s, name: str, password: str) -> tuple[User, str]:
+    name = name.strip().lower()
+    recent = [t for t in _failures.get(name, []) if time.time() - t < LOCK_SECONDS]
+    if len(recent) >= MAX_FAILURES:
+        raise LedgerError("Too many failed attempts. Try again in five minutes.")
+    user = s.get(User, name)
+    salt, expected = user.password.split("$") if user else ("00" * 16, "")
+    if not hmac.compare_digest(_scrypt(password, salt), expected):  # hash even for unknown names
+        _failures[name] = [*recent, time.time()]
+        raise LedgerError("Wrong user name or password.")
+    _failures.pop(name, None)
+    token = secrets.token_urlsafe(32)
+    s.add(Login(token_hash=_digest(token), name=user.name, expires=time.time() + SESSION_SECONDS))
+    s.flush()
+    return user, token
+
+
+def who(s, token: str | None) -> User | None:
+    login = s.get(Login, _digest(token)) if token else None
+    return s.get(User, login.name) if login and login.expires > time.time() else None
+
+
+def sign_out(s, token: str | None):
+    login = s.get(Login, _digest(token)) if token else None
+    if login:
+        s.delete(login)

@@ -139,5 +139,5 @@ def test_document_of_another_appraisal_is_out_of_reach(client, opened):
 def test_every_sample_fact_is_matched_on_its_page(client):
     v = view(client.post("/api/sample"))
     stored = [f["current"] for f in v["facts"] if f["current"]]
-    assert len(stored) == 43 and all(f["evidence"]["box"] and not f["warning"] for f in stored)
+    assert len(stored) == 63 and all(f["evidence"]["box"] and not f["warning"] for f in stored)
     assert fact(v, "FIN.PAT", "FY2025")["column_header"] == "Fiscal 2025"

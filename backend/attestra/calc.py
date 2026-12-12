@@ -20,7 +20,7 @@ class Value:
     number: Decimal | None = None
     text: str | None = None
     version_id: str | None = None
-    reason: str | None = None  # MISSING, UNVERIFIED, REJECTED
+    reason: str | None = None  # MISSING, NOT_APPLICABLE, UNVERIFIED, REJECTED, CONFLICTED
 
     @property
     def ok(self) -> bool:
@@ -32,7 +32,7 @@ class Def:
     code: str
     label: str
     unit: str
-    scope: str  # YEAR, GROWTH (needs a prior year), CASE (per price)
+    scope: str  # YEAR, GROWTH (needs a prior year), CASE (per price), ONCE
     expr: str
     inputs: dict[str, str]
     positive: tuple[str, ...] = ()  # sub-expressions that must be above zero
@@ -100,6 +100,12 @@ DEFS = [
     Def("BANK_HOLDING", "Bank holding after the issue", "FRACTION", "CASE", "(existing + proposed) / shares",
         {"existing": "BANK.EXISTING_SHARES", "proposed": "CALC.PROPOSED_SHARES", "shares": "CALC.POST_ISSUE_SHARES"},
         ("shares",)),
+    Def("ANCHOR_AMOUNT", "Anchor allocation amount", "INR", "ONCE", "shares * price",
+        {"shares": "ANCHOR.SHARES", "price": "ANCHOR.PRICE"}),
+    Def("ANCHOR_TOP", "Largest anchor investor's share", "FRACTION", "ONCE", "top / total",
+        {"top": "ANCHOR.TOP_SHARES", "total": "ANCHOR.SHARES"}, ("total",), "Of the anchor allocation"),
+    Def("ANCHOR_MF", "Mutual funds' share", "FRACTION", "ONCE", "funds / total",
+        {"funds": "ANCHOR.MF_SHARES", "total": "ANCHOR.SHARES"}, ("total",), "Of the anchor allocation"),
 ]
 BY_CODE = {d.code: d for d in DEFS}
 
@@ -154,7 +160,7 @@ def compute(values: dict[tuple[str, str], Value], latest_fy: int) -> dict[tuple,
     out: dict[tuple, Result] = {}
     for d in DEFS:
         slots = {"YEAR": [(i, "-") for i in range(3)], "GROWTH": [(i, "-") for i in range(2)],
-                 "CASE": [(0, c) for c in CASES]}[d.scope]
+                 "CASE": [(0, c) for c in CASES], "ONCE": [(0, "-")]}[d.scope]
         for t, case in slots:
             result = _one(d, t, case, periods, values, out)
             out[result.key] = result
@@ -171,7 +177,7 @@ def _one(d: Def, t, case, periods, values, done) -> Result:
             if v.ok:
                 names[name] = v.number
             else:
-                status = "MISSING_INPUT" if v.reason == "MISSING" else "BLOCKED_INPUT"
+                status = "MISSING_INPUT" if v.reason in {"MISSING", "NOT_APPLICABLE"} else "BLOCKED_INPUT"
                 problems.append((status, describe(code, rest[0], v.reason)))
         else:
             r = done[(code, *rest)]
@@ -180,7 +186,7 @@ def _one(d: Def, t, case, periods, values, done) -> Result:
                 names[name] = r.value
             else:
                 problems.append((r.status, r.detail))
-    result = Result(d.code, "-" if d.scope == "CASE" else periods[t], case, "OK", inputs=inputs)
+    result = Result(d.code, periods[t] if d.scope in {"YEAR", "GROWTH"} else "-", case, "OK", inputs=inputs)
     if problems:
         order = ["BLOCKED_INPUT", "MISSING_INPUT", "DIV_BY_ZERO", "NOT_MEANINGFUL"]
         result.status = min((p[0] for p in problems), key=order.index)

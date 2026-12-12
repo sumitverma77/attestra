@@ -58,10 +58,10 @@ def _rating(values, rule):
     c.blocking = [_why(n, "-", v) for n, v in (("RATING.GRADE", grade), ("RATING.OUTLOOK", outlook)) if not v.ok]
     if low or (outlook.ok and outlook.text == "NEGATIVE"):
         c.status, c.trace = "FAIL", "Rating is below the floor." if low else "Outlook is negative."
-    elif any(v.reason not in (None, "MISSING") for v in (grade, outlook)):
+    elif any(v.reason not in (None, "MISSING", "NOT_APPLICABLE") for v in (grade, outlook)):
         c.status, c.trace = "BLOCKED", "Rating is not verified."
     elif c.blocking:
-        c.status, c.trace = "MANUAL_REVIEW", "No rating on file. How the policy treats unrated issuers needs confirming."
+        c.status, c.trace = "MANUAL_REVIEW", "No rating to test. How the policy treats unrated issuers needs confirming."
     elif outlook.text == "POSITIVE":
         c.status, c.trace = "MANUAL_REVIEW", "Outlook is positive. The policy wording says stable, so a person must decide."
     else:
