@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from . import calc, ledger, policy
 from .calc import Value
-from .fields import FIELDS, PROPOSAL
+from .fields import FIELDS, OWN
 from .ledger import Base, LedgerError, new_id, now
 from .numbers import display
 
@@ -87,8 +87,8 @@ def _as_input(row) -> Value:
 def add(s, a, actor, **data) -> Alternative:
     checked = ledger.prepare(s, a, **data)
     doc, box = checked.pop("doc"), checked.pop("box")
-    if checked["code"] == PROPOSAL:
-        raise LedgerError("The proposed amount is the bank's own decision, so it has no second source.")
+    if checked["code"] in OWN:
+        raise LedgerError("This is the bank's own decision, so it has no second source.")
     if not (checked["source"] and checked["page"] and checked["row_label"]):
         raise LedgerError("A second source needs a document, page and row label.")
     fact = ledger.current(s, a.id).get((checked["code"], checked["period"]))

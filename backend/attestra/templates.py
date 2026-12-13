@@ -22,7 +22,7 @@ from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from . import note, working
 from .calc import BY_CODE, CASES
-from .fields import FIELDS, PROPOSAL
+from .fields import FIELDS, OWN
 from .ledger import Base, LedgerError, new_id, now
 from .numbers import SCALES
 from .policy import PACK
@@ -451,7 +451,7 @@ def _source(case, at, r) -> str:
         return "Calculated by Attestra, see the IPO Working"
     if r["cite"]:
         return r["cite"]
-    return "Proposed by the maker" if at[1] == PROPOSAL else "Not available" if r.get("missing") else case.facts[at[1:]].source or "Marked not applicable"
+    return "Proposed by the maker" if at[1] in OWN else "Not available" if r.get("missing") else case.facts[at[1:]].source or "Marked not applicable"
 
 
 def _label(at) -> str:

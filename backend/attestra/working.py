@@ -6,11 +6,11 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .calc import BY_CODE, to_excel
-from .fields import FIELDS, PROPOSAL, expected_slots
+from .fields import FIELDS, OWN, expected_slots
 from .ledger import confidentiality
 
-FORMATS = {"INR": "#,##0.00", "INR_PER_SHARE": "#,##0.00", "SHARES": "#,##0", "FRACTION": "0.00%", "X": '0.00"x"'}
-UNITS = {"INR": "₹", "INR_PER_SHARE": "₹ per share", "SHARES": "shares", "FRACTION": "%", "X": "times"}
+FORMATS = {"INR": "#,##0.00", "INR_PER_SHARE": "#,##0.00", "SHARES": "#,##0", "FRACTION": "0.00%", "X": '0.00"x"', "COUNT": "#,##0"}
+UNITS = {"INR": "₹", "INR_PER_SHARE": "₹ per share", "SHARES": "shares", "FRACTION": "%", "X": "times", "COUNT": "number"}
 HEAD, FILL = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="14213A")
 
 
@@ -43,7 +43,7 @@ def _sheet(wb, case, title, headers, widths, rows=()):
 
 
 def page_check(case, v) -> str | None:
-    if v.code == PROPOSAL or v.status == "NOT_APPLICABLE":
+    if v.code in OWN or v.status == "NOT_APPLICABLE":
         return None
     e = case.evidence.get(v.id)
     if not e:

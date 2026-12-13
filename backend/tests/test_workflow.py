@@ -1,5 +1,6 @@
 """Sign-in, conflicts, policy versions, and the path from draft to approved."""
 import copy
+import json
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
@@ -22,8 +23,10 @@ def rules():
     out = copy.deepcopy(PACK["rules"])
     for k, r in out.items():
         r["clause"] = f"Test clause {k}"
-    for k in ("L1", "L2", "L3"):
-        out[k]["threshold"] = "5000000000"
+        r["sme"] = "SAME"
+    for k in ("L1", "L2", "L3", "L4"):
+        out[k]["threshold"] = "0.5"
+    out["R8"]["threshold"] = out["R10"]["threshold"] = "1"
     return out
 
 
@@ -50,6 +53,7 @@ def ready(people, client):
     v = view(client.post("/api/sample"))
     pat = fact(v, *PAT)
     view(client.post(f"/api/appraisals/{v['id']}/facts/{pat['id']}/decision", json={"verified": True}), 200)
+    v = put(client, v, "PROP.EXPECTED_SUBSCRIPTION", "2")
     return put(client, v, AMOUNT, "20", scale="CRORE")
 
 
@@ -152,11 +156,29 @@ def test_policy_needs_two_people_and_complete_rules(people):
     bad = rules()
     bad["R4"]["threshold"] = "10"
     assert one.post("/api/policy", json={"rules": bad, "reason": "x"}).status_code == 422, "10 is not 10%"
+    for rule, key, value in (("R1", "sme", None), ("R1", "sme", "5"), ("R3", "threshold", "4"), ("L1", "threshold", "5000000000")):
+        bad = rules()
+        bad[rule][key] = value
+        assert one.post("/api/policy", json={"rules": bad, "reason": "x"}).status_code == 422, (rule, key, value)
     v = view(one.post("/api/policy", json={"rules": rules(), "reason": "x"}))
     assert not v["current"]["confirmed"]
     url = f"/api/policy/{v['versions'][0]['id']}/approve"
     assert one.post(url).status_code == 422, "author cannot approve"
     assert view(two.post(url), 200)["current"]["confirmed"]
+
+
+def test_policy_from_an_older_release_must_be_rewritten(people, client, ready, url):
+    from attestra import packs
+    with Session(ledger.make_engine(url)) as s:
+        row = s.scalars(select(packs.PackVersion)).first()
+        body = json.loads(row.body)
+        body["rules"] = {k: {"title": "Old", "clause": "Old", "grade": "A", "threshold": "5000000000" if k[0] == "L" else r.get("threshold")}
+                         for k, r in body["rules"].items() if k in {"R1", "R2", "R3", "R4", "R5", "R6", "R7", "L1", "L2", "L3"}}
+        row.body = json.dumps(body)
+        s.commit()
+    v = view(client.get(f"/api/appraisals/{ready['id']}"), 200)
+    assert not v["policy"]["confirmed"] and check(v, "L1") == "BLOCKED"
+    assert any("older set of rules" in e["detail"] and e["blocks"] for e in v["exceptions"])
 
 
 # Conflicts

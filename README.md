@@ -16,7 +16,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 - **AI suggestions (optional):** the AI points at a place on a page, and code reads the value from that place. A person must verify every suggestion. Only documents marked public can be sent.
 - **Conflicts:** record a second source for a fact. Equal values are linked, rounding differences need a confirmation, and anything that matters blocks the dependent checks until someone decides and says why.
 - **Calculations:** growth, margins, returns, valuation and anchor allocation, in exact decimal arithmetic.
-- **Policy checks:** seven rules and three exposure limits, with the share of each limit used and the headroom. A check with unsettled inputs is blocked, never passed. One compliance officer writes the rules and another approves them.
+- **Policy checks:** twelve rules and four limits, with the share of each limit used and the headroom. Mainboard and SME issues follow their own rules. The holding and concentration rules are tested on the expected allotment, and the check names the subscription below which they would breach. Limits are a share of the bank's net worth or capital. Conditions such as legal cases are answered by a person with a source. A check with unsettled inputs is blocked, never passed. One compliance officer writes the rules and another approves them.
 - **IC Note (Word):** every number comes from a fact, calculation or policy rule and carries a tag naming it. A typed number is flagged and stops submission. The recommendation is left to the authorised officer.
 - **IPO Working and exception report (Excel):** live formulas, citations, conflicts, open items and the full audit trail with old and new values.
 - **Output templates:** upload the bank's own Word or Excel layout with references such as `{{FIN.PAT@LATEST}}`. One compliance officer uploads it, another previews and approves it. Word notes get a list of sources at the end, and Excel files keep the standard sheets after the bank's own. Files with macros, outside links or references that cannot be filled are refused.
@@ -26,7 +26,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 ## Before real use
 
-- The Investment Policy clauses and the issuer, annual and overall limits are not included. Compliance enters them under **Policy rules**. Nothing can be submitted until then.
+- The Investment Policy clauses, limits and SME rules are confidential, so they are not included. Compliance enters them under **Policy rules**, or fills the form from a rules file, and a second officer approves them. Nothing can be submitted until then.
 - NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
 - To let other people connect, follow [docs/deploy.md](docs/deploy.md), or [docs/aws.md](docs/aws.md) for AWS with Terraform and a release pipeline. It sets up HTTPS, PostgreSQL, backups and a code that protects first-time setup. An admin can reset passwords. There is no single sign-on yet.
 - The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
@@ -55,7 +55,7 @@ Open http://127.0.0.1:8000. The first visit sets up the administrator account. T
 
 ### Try the whole flow
 
-1. Sign in as `compliance1`, open **Policy rules**, fill in the clauses and limits, and save.
+1. Sign in as `compliance1`, open **Policy rules**, fill in the clauses, limits and SME rules (or load a rules file), and save.
 2. Sign in as `compliance2` and approve that version.
 3. Sign in as `maker` and choose **Create sample appraisal**. Verify the FY2026 profit, then add and verify the proposed application amount.
 4. Submit it under **Review**.

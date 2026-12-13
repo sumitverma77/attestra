@@ -2,7 +2,7 @@
 from pydantic import BaseModel
 
 from . import conflicts, ledger, pages
-from .fields import FIELDS, INTERNAL, OUTLOOKS, PROPOSAL, RATING_SCALE
+from .fields import CHOICES, FIELDS, INTERNAL, OWN
 from .ledger import LedgerError
 from .numbers import NumberError
 
@@ -27,14 +27,14 @@ def _find_quote(words, quote):
 def _read(s, doc, item: Found, allowed, internal) -> dict:
     """Turn a pointer into a value by reading the page. Raises with the reason when it does not hold up."""
     f = FIELDS.get(item.code)
-    if not f or (f.section in INTERNAL and not internal) or item.code == PROPOSAL or (item.code, item.period) not in allowed:
+    if not f or (f.section in INTERNAL and not internal) or item.code in OWN or (item.code, item.period) not in allowed:
         raise LedgerError("not a requested field")
     words = ledger.page_words(s, doc, item.page)
     if not f.numeric:
         box = _find_quote(words, item.quote or "")
         raw, got = " ".join((item.quote or "").split())[:200], pages.pick(words, box)
-        if f.unit in {"RATING", "OUTLOOK"}:
-            options = sorted(RATING_SCALE if f.unit == "RATING" else OUTLOOKS, key=len, reverse=True)
+        if f.unit in CHOICES:
+            options = sorted(CHOICES[f.unit], key=len, reverse=True)
             raw = next((o for o in options if pages.matches(words, box, o, f.unit)[0]), "")
         scale, box = "UNITS", [round(v, 5) for v in box]
         # a quoted box can cut through a word's edge when rounded, so widen it slightly

@@ -238,3 +238,27 @@ def test_borrowings_in_two_parts_are_pointed_out_but_not_added_up(client):
     assert raws(r["appraisal"], "FIN.BORROWINGS") == {}
     told = [n for n in r["summary"]["skipped"] if "two parts" in n]
     assert len(told) == 1 and "FY2026 5.00 and 0.50" in told[0]
+
+
+def letter(total, third="3,00,000"):
+    rows = [("1.", "Fund One", "5,00,000", "50.00%", "100.00", "5,00,00,000.00"), ("2.", "Fund Two", "2,00,000", "20.00%", "100.00", "2,00,00,000.00"),
+            ("3.", "Insurer One", third, "30.00%", "100.00", "3,00,00,000.00")]
+    items = [(x, 200 + 25 * i, t) for i, row in enumerate(rows) for x, t in zip((50, 80, 200, 290, 360, 430), row)]
+    return items + [(50, 300, "TOTAL"), (200, 300, total), (290, 300, "100.00%"), (360, 300, "10,00,00,000.00"),
+                    (50, 340, "7,00,000 Equity Shares (i.e. 70.00% of the total) were allocated to 2 domestic Mutual Funds"),
+                    (50, 355, "applied through a total of 3 schemes."),
+                    (50, 385, "1."), (80, 385, "Fund One"), (200, 385, "5,00,000"), (290, 385, "50.00%"), (360, 385, "100.00"), (430, 385, "5,00,00,000.00")]
+
+
+def test_anchor_table_is_used_only_when_it_adds_up(client):
+    r = run(client, make(letter("10,00,000")), kind="Anchor letter").json()
+    v = r["appraisal"]
+    got = {c: fact(v, f"ANCHOR.{c}")["raw"] for c in ("SHARES", "TOP_SHARES", "PRICE", "MF_SHARES", "MF_SCHEMES")}
+    assert got == {"SHARES": "10,00,000", "TOP_SHARES": "5,00,000", "PRICE": "100.00", "MF_SHARES": "7,00,000", "MF_SCHEMES": "3"}
+    assert any("3 rows add up" in n for n in r["summary"]["skipped"])
+
+
+@pytest.mark.parametrize("page", [letter("9,00,000"), letter("10,00,000", third="2,00,000")])
+def test_anchor_table_that_does_not_add_up_is_refused(client, page):
+    r = run(client, make(page), kind="Anchor letter").json()
+    assert fact(r["appraisal"], "ANCHOR.SHARES") is None and any("was not used" in n for n in r["summary"]["skipped"])

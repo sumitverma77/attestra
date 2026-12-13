@@ -8,12 +8,21 @@ from decimal import Decimal
 from pathlib import Path
 
 from .calc import CASES, Value
-from .fields import PROPOSAL, RATING_SCALE, describe, years
+from .fields import CONFLICT_FREE, PROPOSAL, RATING_SCALE, SUBSCRIPTION, TECH_LED, describe, years
 from .numbers import display
 
 PACK = json.loads((Path(__file__).parent / "policy_pack.json").read_text(encoding="utf-8"))
 PRIORITY = ["BLOCKED", "FAIL", "CONDITIONAL", "MANUAL_REVIEW", "PASS", "NOT_APPLICABLE"]
 MISSING = Value(reason="MISSING")
+FRACTIONS = ("R4", "R5", "R7", "L1", "L2", "L3", "L4")
+YEARS = ("R3", "R8", "R10")
+# A limit is a share of one of the bank's own figures, tested on what it already holds plus the new application
+LIMITS = {"L1": ("CME.ISSUER_EXPOSURE", "BANK.NET_WORTH"), "L2": ("CME.ANNUAL_UTILISED", "BANK.NET_WORTH"),
+          "L3": ("CME.TOTAL_EXPOSURE", "BANK.CAPITAL_RESERVES"), "L4": ("CME.ALL_FORMS", "BANK.NET_WORTH")}
+CONCENTRATION = ("CME.INDUSTRY_EXPOSURE", "CME.GROUP_EXPOSURE")
+CONDITIONS = {"R8": "COND.TRACK_RECORD", "R9": "COND.NO_LEGAL", "R10": "COND.NO_DEFAULT", "R11": "COND.LISTING",
+              "R12": CONFLICT_FREE}
+NOT_SET = "Limit not configured: needs the Investment Policy extract"
 
 
 @dataclass
@@ -76,10 +85,10 @@ def _rating(values, rule):
     return c
 
 
-def _profitability(values, latest_fy):
+def _profitability(values, latest_fy, count):
     c, loss = Check("R3", ""), []
     parts = []
-    for p in years(latest_fy):
+    for p in years(latest_fy)[:count]:
         v = values.get(("FIN.PAT", p), MISSING)
         if not v.ok:
             c.blocking.append(_why("FIN.PAT", p, v))
@@ -93,18 +102,17 @@ def _profitability(values, latest_fy):
     elif c.blocking:
         c.status, c.trace = "BLOCKED", "Not every year is settled."
     else:
-        c.status, c.trace = "PASS", "Profit above zero in all three years."
+        c.status, c.trace = "PASS", f"Profit above zero in each of the last {count} years."
     return c
 
 
-def _exposure(rule_id, values, codes, limit):
-    """Each existing exposure plus the proposed amount must stay within the limit."""
-    amount = values.get((PROPOSAL, "-"), MISSING)
+def _exposure(rule_id, values, codes, limit, amount, unset=NOT_SET):
+    """Each existing exposure plus the new amount must stay within the limit."""
     c = Check(rule_id, "")
     if not amount.ok:
         c.blocking.append(_why(PROPOSAL, "-", amount))
     if limit is None:
-        c.blocking.append("Limit amount not configured: needs the Investment Policy extract")
+        c.blocking.append(unset)
     totals, parts = [], []
     for code in codes:
         v = values.get((code, "-"), MISSING)
@@ -114,7 +122,8 @@ def _exposure(rule_id, values, codes, limit):
         total = (v.number if v.ok else Decimal(0)) + (amount.number if amount.ok else Decimal(0))
         totals.append(total)
         if v.ok and amount.ok:
-            parts.append(f"{code.split('.')[1].split('_')[0].lower()} {display(total, 'INR')}")
+            parts.append(display(total, "INR") if len(codes) == 1
+                         else f"{code.split('.')[1].split('_')[0].lower()} {display(total, 'INR')}")
     c.actual = "; ".join(parts)
     if limit is not None and max(totals) > limit:
         c.status, c.trace = "FAIL", "Existing exposure plus the proposed amount exceeds the limit."
@@ -127,29 +136,133 @@ def _exposure(rule_id, values, codes, limit):
     return c
 
 
+def _on_allotment(full, expected, values, needed) -> Check:
+    """The policy tests what the bank is allotted. That is certain only if the full application would pass too."""
+    times = values.get((SUBSCRIPTION, "-"), MISSING)
+    if full.status in {"PASS", "BLOCKED"}:
+        full.trace += " Holds even if the bank is allotted everything it applies for." if full.status == "PASS" else ""
+        return full
+    if not times.ok:
+        full.status, full.trace = "BLOCKED", "Breaches if fully allotted, so the expected subscription decides it."
+        full.blocking.append(_why(SUBSCRIPTION, "-", times))
+        return full
+    if expected.status == "PASS":
+        expected.status = "CONDITIONAL"
+        expected.trace = (f"Meets the limit only because {display(times.number, 'X')} subscription is expected. "
+                          f"It breaches if the category is subscribed less than about {display(needed, 'X')}.")
+    elif expected.status == "FAIL":
+        expected.trace = (f"Breaches the limit even at the expected {display(times.number, 'X')} subscription."
+                          + (f" It would take about {display(needed, 'X')} to stay within it." if needed else ""))
+    return expected
+
+
+def _holding(values, results, limit):
+    test = lambda v: v < limit
+    full, expected = (_by_case("R5", code, results, test, limit, "FRACTION", -1) for code in ("FULL_HOLDING", "BANK_HOLDING"))
+    amount, held, needed = values.get((PROPOSAL, "-"), MISSING), values.get(("BANK.EXISTING_SHARES", "-"), MISSING), []
+    if full.status in {"FAIL", "CONDITIONAL"}:
+        for case in CASES:
+            room = limit * results[("POST_ISSUE_SHARES", "-", case)].value - held.number
+            needed.append(amount.number / (room * values[(f"PRICE.{case}", "-")].number) if room > 0 else None)
+        if None in needed:  # the shares already held reach the limit
+            return full
+    return _on_allotment(full, expected, values, max(needed, default=None))
+
+
+def _concentration(values, limit):
+    amount, times = values.get((PROPOSAL, "-"), MISSING), values.get((SUBSCRIPTION, "-"), MISSING)
+    full = _exposure("R6", values, CONCENTRATION, limit, amount)
+    held = [values.get((c, "-"), MISSING) for c in CONCENTRATION]
+    room = limit - max((v.number for v in held if v.ok), default=Decimal(0))
+    if not amount.ok or room <= 0:  # nothing to assume: what is already held decides it
+        return full
+    if not times.ok:
+        return _on_allotment(full, full, values, None)
+    expected = _exposure("R6", values, CONCENTRATION, limit, Value(amount.number / times.number))
+    return _on_allotment(full, expected, values, amount.number / room)
+
+
+def _condition(rule_id, code, values, years_asked):
+    """A condition that only a person can confirm. The app never answers it."""
+    v = values.get((code, "-"), MISSING)
+    c = Check(rule_id, "", v.text if v.ok else "")
+    asked = f" The policy asks for {years_asked} years." if years_asked else ""
+    if v.ok:
+        c.status, c.trace = ("PASS" if v.text == "YES" else "FAIL"), f"Answered by a person, with the source on record.{asked}"
+    elif v.reason in {"MISSING", "NOT_APPLICABLE"}:
+        c.status, c.trace = "MANUAL_REVIEW", f"Nobody has answered this yet.{asked}"
+    else:
+        c.status, c.trace, c.blocking = "BLOCKED", "The answer is not verified.", [_why(code, "-", v)]
+    return c
+
+
+def segment(values) -> str | None:
+    v = values.get(("ISSUE.SEGMENT", "-"), MISSING)
+    return next((s for s in ("SME", "MAINBOARD") if v.ok and s in v.text.upper().replace(" ", "")), None)
+
+
+def threshold(rule: dict, sme: bool) -> Decimal | None:
+    own = rule.get("sme")
+    text = own if sme and own not in (None, "SAME", "NO") else rule.get("threshold")
+    return Decimal(text) if text else None
+
+
+def limit_of(rule_id, values, rule, sme) -> Decimal | None:
+    """The limit in rupees. Versions written before limits became shares hold an amount."""
+    t, base = threshold(rule, sme), values.get((LIMITS[rule_id][1], "-"), MISSING)
+    return t if t is None or t >= 1 else t * base.number if base.ok else None
+
+
+def _limit(rule_id, values, rule, sme):
+    code, base = LIMITS[rule_id]
+    bank = values.get((base, "-"), MISSING)
+    unset = NOT_SET if bank.ok or threshold(rule, sme) is None else _why(base, "-", bank)
+    return _exposure(rule_id, values, [code], limit_of(rule_id, values, rule, sme), values.get((PROPOSAL, "-"), MISSING), unset)
+
+
+def _amount(rule_id, t) -> str:
+    return f"{t} years" if rule_id in YEARS else display(t, "FRACTION" if rule_id in FRACTIONS else "INR")
+
+
 def evaluate(values, results, latest_fy, pack=PACK) -> list[Check]:
-    rules = pack["rules"]
-    limit = {k: Decimal(r["threshold"]) if r.get("threshold") else None for k, r in rules.items()}
+    rules, where = pack["rules"], segment(values)
+    sme = where == "SME"
+    limit = {k: threshold(r, sme) for k, r in rules.items()}
+    tech = values.get((TECH_LED, "-"), MISSING)
+    profit_years = int(limit["R3"] or 3)
+    if not sme and tech.ok and tech.text == "YES" and rules["R3"].get("tech"):
+        profit_years = int(Decimal(rules["R3"]["tech"]))
     checks = [
         _rating(values, rules["R1"]),
         _by_case("R2", "POST_ISSUE_MCAP", results, lambda v: v >= limit["R2"], limit["R2"], "INR", 1),
-        _profitability(values, latest_fy),
+        _profitability(values, latest_fy, profit_years),
         _by_case("R4", "FREE_FLOAT", results, lambda v: v >= limit["R4"], limit["R4"], "FRACTION", 1),
-        _by_case("R5", "BANK_HOLDING", results, lambda v: v < limit["R5"], limit["R5"], "FRACTION", -1),
+        _holding(values, results, limit["R5"]),
     ]
-    r6 = _exposure("R6", values, ["CME.INDUSTRY_EXPOSURE", "CME.GROUP_EXPOSURE"], limit["R6"])
+    r6 = _concentration(values, limit["R6"])
     unmapped = [c for c in ("ISSUER.INDUSTRY", "ISSUER.GROUP") if not values.get((c, "-"), MISSING).ok]
-    if r6.status == "PASS" and unmapped:
-        r6.status, r6.trace = "MANUAL_REVIEW", "Industry and group classification must be confirmed by a person."
+    if r6.status in {"PASS", "CONDITIONAL"} and unmapped:
+        r6.status, r6.trace = "MANUAL_REVIEW", f"Industry and group classification must be confirmed by a person. {r6.trace}"
     checks.append(r6)
     prices = [(c, values.get((f"PRICE.{c}", "-"), MISSING)) for c in CASES]
     checks.append(Check("R7", "NOT_APPLICABLE", "; ".join(
         f"trigger {display(v.number * (1 - limit['R7']), 'INR_PER_SHARE')} at {c.lower()} band" for c, v in prices if v.ok),
         trace="Monitoring rule. It applies after allotment."))
-    for rule_id, code in (("L1", "CME.ISSUER_EXPOSURE"), ("L2", "CME.ANNUAL_UTILISED"), ("L3", "CME.TOTAL_EXPOSURE")):
-        checks.append(_exposure(rule_id, values, [code], limit[rule_id]))
-    for c in checks:
-        c.threshold = rules[c.rule_id]["title"]
+    checks += [_condition(k, code, values, limit[k]) for k, code in CONDITIONS.items() if k in rules]
+    checks += [_limit(k, values, rules[k], sme) for k in LIMITS if k in rules]
+    for i, c in enumerate(checks):
+        rule, own = rules[c.rule_id], rules[c.rule_id].get("sme")
+        if where is None and own != "SAME" and c.status != "NOT_APPLICABLE":
+            c.status, c.trace = "BLOCKED", "Which rules apply depends on the listing segment."
+            c.blocking.append(_why("ISSUE.SEGMENT", "-", values.get(("ISSUE.SEGMENT", "-"), MISSING)))
+        elif sme and own == "NO":
+            c = checks[i] = Check(c.rule_id, "NOT_APPLICABLE", c.actual, trace="The policy does not apply this rule to SME issues.")
+        elif sme and own is None:
+            c = checks[i] = Check(c.rule_id, "BLOCKED", c.actual, trace="The policy version does not say how this rule treats SME issues.",
+                                  blocking=["SME rule not configured: needs the Investment Policy extract"])
+        c.threshold = rule["title"]
+        if sme and own not in (None, "SAME", "NO"):
+            c.threshold += f" (SME: {_amount(c.rule_id, limit[c.rule_id])})"
     return checks
 
 

@@ -282,7 +282,9 @@ def matches(words: list[Word], box, raw: str, unit: str) -> tuple[bool, str]:
     chosen = inside(words, box)
     if not chosen:
         raise PageError("There is no text at the selected place on the page.")
-    if unit not in {"RATING", "OUTLOOK", "TEXT"}:
+    if unit == "YESNO":  # a person read the passage and answered, so any text there can be the evidence
+        return True, _text(chosen)
+    if unit not in {"RATING", "OUTLOOK", "TEXT", "SEGMENT"}:
         chosen = _with_brackets(words, chosen)
     found = _text(chosen)
     if unit in {"RATING", "OUTLOOK"}:
@@ -290,6 +292,8 @@ def matches(words: list[Word], box, raw: str, unit: str) -> tuple[bool, str]:
         wanted = re.escape(raw.upper().translate(dash))
         # 'BBB' must not match inside 'BBB-' or 'BBB+'
         ok = re.search(rf"(?<![A-Z]){wanted}(?![A-Z]|\s*[+-])", found.upper().translate(dash))
+    elif unit == "SEGMENT":  # "Main Board" on the page is MAINBOARD
+        ok = raw.lower() in re.sub(r"[^a-z]", "", found.lower())
     elif unit == "TEXT":
         ok = " ".join(raw.lower().split()) in " ".join(found.lower().split())
     else:

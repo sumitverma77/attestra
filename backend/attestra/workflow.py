@@ -8,7 +8,7 @@ from sqlalchemy import ForeignKey, Integer, LargeBinary, String, Text, UniqueCon
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from . import calc, conflicts, ledger, note, packs, pages, policy, templates, working
-from .fields import FIELDS, PROPOSAL, ZERO_IF_NONE, describe, expected_slots
+from .fields import FIELDS, OWN, PROPOSAL, ZERO_IF_NONE, describe, expected_slots
 from .ledger import Base, LedgerError, new_id, now
 
 FRESH_DAYS = {"NSE data": 1}  # a working default until the policy extract confirms it
@@ -132,7 +132,7 @@ def require_draft(s, a):
 
 def confidence(case: Case, v) -> list[dict] | None:
     """Checks on how well a value is tied to its source. The score is the share that pass, nothing is estimated."""
-    if v.code == PROPOSAL or v.status == "NOT_APPLICABLE":
+    if v.code in OWN or v.status == "NOT_APPLICABLE":
         return None
     e = case.evidence.get(v.id)
     found = [("Source file attached", bool(e)), ("Value matches the page", bool(e and e.box)),
@@ -177,7 +177,7 @@ def exceptions(case: Case) -> list[dict]:
             add("UNVERIFIED", "CRITICAL", describe(code, period, "UNVERIFIED"), True, subject)
         e = case.evidence.get(v.id)
         name = describe(code, period, "")[:-2]
-        if code != PROPOSAL and not (e and e.box):
+        if code not in OWN and not (e and e.box):
             add("LOW_CONFIDENCE", "MAJOR", f"{name}: the value was typed and not matched on its page", subject=subject)
         elif e and (e.document_id, v.page) in case.scanned:
             add("LOW_CONFIDENCE", "MAJOR", f"{name}: matched on text read from a scan", subject=subject)
@@ -191,6 +191,9 @@ def exceptions(case: Case) -> list[dict]:
     low, high = case.values.get(("PRICE.LOWER", "-")), case.values.get(("PRICE.UPPER", "-"))
     if low and high and low.ok and high.ok and low.number > high.number:
         add("CONSISTENCY", "CRITICAL", "The lower price is above the upper price", True, "PRICE.LOWER -")
+    premium, taken = (case.values.get((f"MARKET.{c}", "-")) for c in ("GMP", "GMP_DATE"))
+    if premium and premium.ok and not (taken and taken.ok):
+        add("CONSISTENCY", "MAJOR", "The grey market premium has no date, so it cannot be judged", False, "MARKET.GMP -")
     for d in _stale(case, datetime.now(timezone.utc)):
         add("STALE_DATA", "CRITICAL", f"{d.filename} was taken {case.infos[d.id].as_of}. Upload a newer copy", True,
             "DOCUMENT")
@@ -204,7 +207,7 @@ def exceptions(case: Case) -> list[dict]:
             add("POLICY", "CRITICAL" if c.status in {"FAIL", "BLOCKED"} else "MAJOR",
                 f"{c.status.replace('_', ' ')}. {detail}", c.status == "BLOCKED", "POLICY")
     if not case.pack["confirmed"]:
-        add("POLICY", "CRITICAL", "No approved policy version. Compliance must add and approve one", True, "POLICY")
+        add("POLICY", "CRITICAL", case.pack.get("outdated") or "No approved policy version. Compliance must add and approve one", True, "POLICY")
     for t in note.TEMPLATE:
         body, *_ = note.body_of(case, t["id"])
         typed = note.typed_numbers(body, case.a.latest_fy)
@@ -238,6 +241,8 @@ def to_sign(s, case: Case) -> list[dict]:
         items.append((f"AMOUNT:{amount.id}", f"Proposed application amount {amount.raw} {amount.scale.lower()}. "
                                              f"Reason: {amount.reason}", False))
     for (code, _), v in case.facts.items():
+        if code in OWN - {PROPOSAL} and v.raw:
+            items.append((f"JUDGEMENT:{v.id}", f"{FIELDS[code].label}: {v.raw}. Reason: {v.reason}", False))
         if code in ZERO_IF_NONE and v.status == "NOT_APPLICABLE":
             items.append((f"ZERO:{v.id}", f"{FIELDS[code].label} counted as zero. Reason: {v.reason}", False))
     settled = set()
@@ -252,7 +257,7 @@ def to_sign(s, case: Case) -> list[dict]:
         history.setdefault((v.code, v.period), []).append(v)
     for (code, period), versions in history.items():
         numbers = list(dict.fromkeys((v.raw, v.scale) for v in versions if v.raw))
-        if code != PROPOSAL and (code, period) not in settled and len(numbers) > 1:
+        if code not in OWN and (code, period) not in settled and len(numbers) > 1:
             items.append((f"CHANGE:{versions[-1].id}", f"{describe(code, period, 'changed')} from {numbers[0][0]} to "
                                                        f"{versions[-1].raw or 'not applicable'}. "
                                                        f"Reason: {versions[-1].reason}", False))

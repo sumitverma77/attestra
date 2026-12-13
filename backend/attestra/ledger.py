@@ -13,7 +13,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, deferred, mapped_co
 
 from . import pages
 from .calc import Value
-from .fields import FIELDS, OUTLOOKS, PROPOSAL, RATING_SCALE, ZERO_IF_NONE, expected_slots
+from .fields import CHOICES, FIELDS, OWN, PROPOSAL, SUBSCRIPTION, ZERO_IF_NONE, expected_slots
 from .numbers import normalise
 
 
@@ -301,9 +301,9 @@ def _clean(code, raw, scale) -> tuple[str, str, str | None]:
     if not raw:
         raise LedgerError("Enter a value.")
     if not f.numeric:
-        if f.unit in {"RATING", "OUTLOOK"}:
+        if f.unit in CHOICES:
             raw = raw.upper().replace("−", "-")
-            if raw not in (RATING_SCALE if f.unit == "RATING" else OUTLOOKS):
+            if raw not in CHOICES[f.unit]:
                 raise LedgerError(f"'{raw}' is not a recognised {f.label.lower()}.")
         return raw, "UNITS", None
     if f.unit == "INR_PER_SHARE" and scale != "UNITS":
@@ -311,8 +311,10 @@ def _clean(code, raw, scale) -> tuple[str, str, str | None]:
     n = normalise(raw, scale)
     if n < 0 and not f.may_be_negative:
         raise LedgerError(f"{f.label} cannot be negative.")
-    if f.unit == "SHARES" and n != n.to_integral_value():
-        raise LedgerError("Shares must be a whole number.")
+    if f.unit in {"SHARES", "COUNT"} and n != n.to_integral_value():
+        raise LedgerError(f"{f.label} must be a whole number.")
+    if code == SUBSCRIPTION and n < 1:
+        raise LedgerError("Enter 1 if you expect full allotment, or how many times the category will be subscribed.")
     if code == PROPOSAL and n == 0:
         raise LedgerError("The proposed amount must be above zero.")
     return raw, scale, format(n, "f")
@@ -368,7 +370,7 @@ def propose(s, a, actor, code, period, raw, scale="UNITS", base_version=0, reaso
 
 
 def not_applicable(s, a, actor, code, period, base_version, reason) -> FactVersion:
-    if (code, period) not in expected_slots(a.latest_fy) or code == PROPOSAL:
+    if (code, period) not in expected_slots(a.latest_fy) or code in {PROPOSAL, SUBSCRIPTION}:
         raise LedgerError("This field cannot be marked as not applicable.")
     if not reason.strip():
         raise LedgerError("Say why this does not apply.")
@@ -378,7 +380,7 @@ def not_applicable(s, a, actor, code, period, base_version, reason) -> FactVersi
 
 
 def missing_citation(v: FactVersion) -> list[str]:
-    if v.code == PROPOSAL:  # the bank's own decision: it needs a reason, not a source page
+    if v.code in OWN:
         return [] if v.reason else ["reason"]
     need = {"source document": v.source, "page": v.page, "row label": v.row_label}
     if FIELDS[v.code].yearly:

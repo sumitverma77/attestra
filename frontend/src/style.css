@@ -43,6 +43,10 @@ input[type="file"] { border-style: dashed; padding: .9rem; background: #f8fafc; 
 fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .4rem; }
 .check, fieldset .check { display: flex; gap: .6rem; align-items: start; } .check input { width: auto; margin-top: .3rem; }
 .unit { display: flex; align-items: center; gap: .4rem; white-space: nowrap; }
+.rules-form td:nth-child(2) { width: 34%; }
+.rules-form td:nth-child(3) { width: 30%; }
+.rules-form td:last-child { width: 5.5rem; }
+.rules-form .unit input { width: 5rem; }
 .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .6rem 0; } .stack { display: grid; gap: 1rem; align-content: start; min-width: 0; }
 .row input { flex: 1; min-width: 180px; } aside > label { display: grid; gap: .2rem; color: var(--muted); margin-bottom: .7rem; }
 

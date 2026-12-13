@@ -2,8 +2,8 @@
 import re
 from decimal import Decimal
 
-from . import ledger, pages
-from .fields import FIELDS, INTERNAL, PROPOSAL, years
+from . import anchor, ledger, pages
+from .fields import FIELDS, INTERNAL, OWN, years
 from .ledger import LedgerError
 from .numbers import NumberError, normalise, parse_number
 from .suggest import Found
@@ -24,6 +24,11 @@ ALIASES = {
     "FIN.TOTAL_EQUITY": ["total equity"],
     "FIN.BORROWINGS": ["total borrowings"],
     "FIN.CASH": ["cash and cash equivalents"],
+    "FIN.CFO": ["net cash generated from operating activities", "net cash flow from operating activities",
+                "net cash flows from operating activities", "net cash from used in operating activities",
+                "net cash generated from used in operating activities", "net cash flow generated from operating activities",
+                "net cash flows generated from operating activities"],
+    "BANK.NET_WORTH": ["net worth"], "BANK.CAPITAL_RESERVES": ["paid up capital and reserves", "paid up share capital and reserves"],
     "ISSUE.LOT_SIZE": ["lot size", "bid lot", "market lot"],
     "PRICE.LOWER": ["floor price"], "PRICE.UPPER": ["cap price"],
 }
@@ -58,7 +63,7 @@ def _label(text: str) -> str:
 def _labels(internal: bool) -> dict[str, str]:
     out = {}
     for f in FIELDS.values():
-        if f.numeric and f.code != PROPOSAL and (f.section in INTERNAL) == internal:
+        if f.numeric and f.code not in OWN and (f.section in INTERNAL) == internal:
             for text in [f.label, *ALIASES.get(f.code, [])]:
                 out[_label(text)] = f.code
     return out
@@ -208,4 +213,8 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
                         "mark Fresh issue amount as not applicable")
     if years_alone := sorted({p for (_, p), alone in basis.items() if alone}):
         notes.insert(0, f"{', '.join(years_alone)}: the column is headed 'Standalone'. Check that it can be compared with the other years")
+    if doc.kind == "Anchor letter":  # its own table beats a label found elsewhere in the letter
+        found, told = anchor.read(s, doc, _rows)
+        best |= {(f.code, f.period): f for f in found}
+        notes = told + notes
     return list(best.values()), notes

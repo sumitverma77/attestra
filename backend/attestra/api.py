@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import ai, auth, calc, conflicts, finder, ledger, note, packs, pages, sample, scenario, suggest, templates, workflow
-from .fields import FIELDS, OUTLOOKS, RATING_SCALE, expected_slots, years
+from .fields import CHOICES, FIELDS, OWN, RATING_SCALE, expected_slots, years
 from .numbers import SCALES, NumberError, display
 
 MAX_UPLOAD = 80 * 1024 * 1024
@@ -327,7 +327,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.get("/api/meta")
     def meta(_: Anyone):
-        return {"scales": list(SCALES), "ratings": RATING_SCALE, "outlooks": OUTLOOKS, "kinds": ledger.KINDS,
+        return {"scales": list(SCALES), "ratings": RATING_SCALE, "choices": CHOICES, "own": sorted(OWN), "kinds": ledger.KINDS,
                 "dated_kinds": sorted(ledger.DATED_KINDS),
                 "internal_kinds": sorted(ledger.INTERNAL_KINDS), "levels": ledger.CONFIDENTIALITY, "roles": auth.ROLES}
 
