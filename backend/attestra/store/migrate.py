@@ -33,6 +33,8 @@ def upgrade(engine: Engine) -> None:
                 _copy(engine, current)
             c.exec_driver_sql("PRAGMA foreign_keys=OFF")  # or copying a table would break the rows that point at it
             c.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            c.begin()  # otherwise Alembic commits by itself, before the last checks
         try:
             config.attributes["connection"] = c
             command.upgrade(config, "head")
