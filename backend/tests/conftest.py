@@ -2,6 +2,7 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from attestra.store import ledger
@@ -17,8 +18,10 @@ def url(tmp_path):
     The database named there is wiped, so it must be a throwaway one.
     """
     if pg := os.environ.get("TEST_DATABASE_URL"):
-        engine = ledger.make_engine(pg)
+        engine = ledger.connect(pg)
         ledger.Base.metadata.drop_all(engine)
+        with engine.begin() as c:
+            c.execute(text("DROP TABLE IF EXISTS alembic_version"))
         engine.dispose()
         return pg
     return f"sqlite:///{(tmp_path / 't.db').as_posix()}"

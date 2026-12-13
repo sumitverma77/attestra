@@ -65,8 +65,24 @@ docs/          guides and the design
 | A calculation | `core/calc.py`, with its answer in `tests/test_golden.py` |
 | A policy rule | `data/policy_pack.json` and `core/policy.py` |
 | A note section | `data/note_template.json` |
+| Something stored | the table in the code, then a migration (see below) |
 | A web address | the matching file in `api/` |
 | A screen | a file in `frontend/src/screens/`, listed in `App.jsx` |
+
+## Database migrations
+
+The app brings its database up to date when it starts, using Alembic. All missing migrations are applied, or none. On a laptop (SQLite), a copy named `...-before-upgrade-from-...` is saved next to the database first. On a server, each release starts with a backup.
+
+To change a table, edit the code and then, in `backend`:
+
+```
+alembic upgrade head
+alembic revision --autogenerate --rev-id 0003 -m "Add branch"
+```
+
+Read the new file in `attestra/store/migrations/versions` before using it. A test fails if a table changed and the migration is missing.
+
+**Only add.** If a release fails, the previous version goes back to work on the same database, so a migration must not remove or rename anything the previous version uses. A new column needs a default (`server_default`) or must allow empty values.
 
 ## Run it
 
