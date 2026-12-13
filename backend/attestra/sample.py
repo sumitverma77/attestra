@@ -7,7 +7,7 @@ from .fields import FIELDS, PROPOSAL, SUBSCRIPTION
 LATEST_FY = 2026
 FILENAME = "Sample prospectus (fictional).pdf"
 _YEARLY = {  # in crore, latest year first
-    "FIN.REV_OPS": (500, 400, 320), "FIN.OTHER_INCOME": (10, 8, 5), "FIN.PBT": (80, 60, 40),
+    "FIN.REV_OPS": (500, 400, 320), "FIN.OTHER_INCOME": (10, 8, 5), "FIN.PBEI": (80, 60, 40), "FIN.PBT": (80, 60, 40),
     "FIN.FIN_COST": (10, 12, 12), "FIN.DA": (20, 18, 15), "FIN.PAT": (60, 45, 30),
     "FIN.TOTAL_EQUITY": (300, 240, 195), "FIN.BORROWINGS": (90, 100, 110), "FIN.CASH": (30, 25, 20), "FIN.CFO": (55, 40, 28),
 }
@@ -42,6 +42,10 @@ _BANK = {
     "CME.ANNUAL_UTILISED": ("100", "CRORE"), "CME.TOTAL_EXPOSURE": ("300", "CRORE"),
     "CME.ALL_FORMS": ("400", "CRORE"), "BANK.NET_WORTH": ("5,000", "CRORE"), "BANK.CAPITAL_RESERVES": ("5,200", "CRORE"),
 }
+_SINCE = {"INTERIM.PERIOD": ("Three months after the year end", "UNITS"), "INTERIM.REV_OPS": ("130", "CRORE"),
+          "INTERIM.PBT": ("22", "CRORE"), "INTERIM.PAT": ("16", "CRORE")}
+_PEERS = {"PEER.NAME": ("Sample Lens Limited", "Sample Prism Limited", "Sample Mirror Limited"),
+          "PEER.PE": ("36", "40", "46"), "PEER.EPS": ("12", "15", "9"), "PEER.RONW": ("14", "18", "11"), "PEER.NAV": ("86", "83", "82")}
 _CONDITIONS = {code: ("YES", "UNITS") for code in ("COND.TRACK_RECORD", "COND.NO_LEGAL", "COND.NO_DEFAULT", "COND.LISTING")}
 _JUDGEMENTS = {"COND.NO_CONFLICT": "YES", "ISSUER.TECH_LED": "NO"}  # the bank's own, so a reason instead of a page
 PENDING = ("FIN.PAT", f"FY{LATEST_FY}")  # left unverified so its effect on the checks can be seen
@@ -73,7 +77,13 @@ def _pdf():
         p.insert_text((50, y), FIELDS[code].label, fontsize=11)
         for i, (x, value) in enumerate(zip(columns, values)):
             spots[(code, f"FY{LATEST_FY - i}")] = right(p, x, y, str(value))
-    for title, rows in (("Issue details", _ISSUE), ("Company, anchor and market details", _COMPANY), ("Sample bank exposure summary", _BANK), ("Sample conditions checklist", _CONDITIONS)):
+    p = page("Listed peers", "Prices in rupees. Returns in percent.")
+    for r, (code, values) in enumerate(_PEERS.items()):
+        for i, value in enumerate(values):
+            y = 140 + (i * 5 + r) * 24
+            p.insert_text((50, y), FIELDS[code].label, fontsize=11)
+            spots[(code, f"PEER{i + 1}")] = right(p, 540, y, value)
+    for title, rows in (("Since the last full year", _SINCE), ("Issue details", _ISSUE), ("Company, anchor and market details", _COMPANY), ("Sample bank exposure summary", _BANK), ("Sample conditions checklist", _CONDITIONS)):
         p = page(title, "Amounts in crore. Prices in rupees.")
         step = min(28, 680 // len(rows))
         for r, (code, (raw, _)) in enumerate(rows.items()):
@@ -89,16 +99,17 @@ def load(s, actor, pending=True, proposal=None):
                               owner="Sample Optics Limited (fictional)", edition="Sample edition")
     pdf = ledger.open_document(s, doc)
     rows = [(c, f"FY{LATEST_FY - i}", str(x), "CRORE") for c, xs in _YEARLY.items() for i, x in enumerate(xs)]
-    rows += [(c, "-", raw, scale) for c, (raw, scale) in (_ISSUE | _COMPANY | _BANK | _CONDITIONS).items()]
+    rows += [(c, "-", raw, scale) for c, (raw, scale) in (_SINCE | _ISSUE | _COMPANY | _BANK | _CONDITIONS).items()]
+    rows += [(c, f"PEER{i + 1}", raw, "UNITS") for c, xs in _PEERS.items() for i, raw in enumerate(xs)]
     for code, period, raw, scale in rows:
         number, x, y = spots[(code, period)]
         words = pdf.words(number)
         row = [w for w in words if w.y0 <= y <= w.y1 and w.x0 > 0.5]  # the value column
-        if period != "-":
+        if period.startswith("FY"):
             row = [w for w in row if w.x0 <= x <= w.x1]
         found = pages.pick(words, [row[0].x0, row[0].y0, row[-1].x1, row[-1].y1])
         v = ledger.propose(s, a, actor, code, period, raw, scale, page=number, row_label=found["row_label"],
-                           column_header=found["column_header"] if period != "-" else "",
+                           column_header=found["column_header"] if period.startswith("FY") else "",
                            document_id=doc.id, box=found["box"])
         if not (pending and (code, period) == PENDING):
             ledger.decide(s, a, actor, v.id, True)

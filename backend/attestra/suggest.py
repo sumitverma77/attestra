@@ -2,7 +2,7 @@
 from pydantic import BaseModel
 
 from . import conflicts, ledger, pages
-from .fields import CHOICES, FIELDS, INTERNAL, OWN
+from .fields import CHOICES, FIELDS, INTERIM, INTERNAL, OWN, when
 from .ledger import LedgerError
 from .numbers import NumberError
 
@@ -17,7 +17,7 @@ class Found(BaseModel):
 
 def _find_quote(words, quote):
     wanted = quote.lower().split()
-    have = [w.text.lower() for w in words]
+    have = [w.text.lower().rstrip("*#^") for w in words]  # without footnote marks
     for i in range(len(have) - len(wanted) + 1):
         if wanted and have[i:i + len(wanted)] == wanted:
             return pages.bounds(words[i:i + len(wanted)])
@@ -51,7 +51,7 @@ def _read(s, doc, item: Found, allowed, internal) -> dict:
             raise LedgerError(w)
     return {"code": item.code, "period": item.period, "raw": raw, "scale": scale, "page": item.page, "box": box,
             "row_label": got["row_label"] or ("" if f.numeric else f.label),
-            "column_header": got["column_header"] if f.yearly else "", "document_id": doc.id}
+            "column_header": got["column_header"] if f.yearly or item.code in INTERIM.values() else "", "document_id": doc.id}
 
 
 def store(s, a, actor, doc, items: list[Found], who: str, internal=False) -> dict:
@@ -80,6 +80,6 @@ def store(s, a, actor, doc, items: list[Found], who: str, internal=False) -> dic
                 summary["second_source"] += 1
         except (LedgerError, pages.PageError, NumberError) as err:
             label = FIELDS[item.code].label if item.code in FIELDS else item.code
-            summary["skipped"].append(f"{label} {'' if item.period == '-' else item.period}".strip() + f": {err}")
+            summary["skipped"].append(f"{label} {when(item.period)}".strip() + f": {err}")
     ledger.record(s, a.id, actor, "SUGGESTIONS_ADDED", finder=who, document_sha256=doc.sha256, **summary)
     return summary

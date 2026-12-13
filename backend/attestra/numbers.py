@@ -55,6 +55,8 @@ def display(value: Decimal, unit: str) -> str:
         return f"₹{q(value, 2)}"
     if unit == "FRACTION":
         return f"{q(value * 100, 2)}%"
+    if unit == "PERCENT":  # printed as a percentage, such as 17.00
+        return f"{q(value, 2)}%"
     if unit == "X":
         return f"{q(value, 2)}x"
     return q(value, 0)

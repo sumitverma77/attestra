@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import ai, auth, calc, conflicts, finder, ledger, note, packs, pages, sample, scenario, suggest, templates, workflow
-from .fields import CHOICES, FIELDS, OWN, RATING_SCALE, expected_slots, years
+from .fields import CHOICES, FIELDS, OWN, PEERS, RATING_SCALE, expected_slots, years
 from .numbers import SCALES, NumberError, display
 
 MAX_UPLOAD = 80 * 1024 * 1024
@@ -142,10 +142,17 @@ def _fact(v, case):
         "evidence": {"document_id": e.document_id, "box": json.loads(e.box) if e.box else None} if e else None}
 
 
+def _slots(case) -> list[tuple[str, str, bool]]:
+    """Every field to show. The peer table has one spare column, which does not count as missing."""
+    used = {p for _, p in case.facts}
+    spare = next((p for p in PEERS if p not in used), None)
+    return [(c, p, p == spare) for c, p in expected_slots(case.a.latest_fy) if p not in PEERS or p in used or p == spare]
+
+
 def summary(case) -> dict:
     """What the appraisal list shows about progress."""
     done = [v for v in case.facts.values() if v.status in {"VERIFIED", "NOT_APPLICABLE"}]
-    return {"settled": len(done), "total": len(expected_slots(case.a.latest_fy)),
+    return {"settled": len(done), "total": sum(not spare for *_, spare in _slots(case)),
             "blocking": sum(e["blocks"] for e in workflow.exceptions(case)),
             "passed": sum(c.status == "PASS" for c in case.checks), "checks": len(case.checks),
             "failed": sum(c.status == "FAIL" for c in case.checks), "version_no": case.version_no}
@@ -164,8 +171,8 @@ def view(s, a) -> dict:
         "templates": {k: f"v{t.number}" for k, t in case.templates.items()},
         "facts": [{"code": c, "period": p, "label": FIELDS[c].label, "section": FIELDS[c].section,
                    "unit": FIELDS[c].unit, "critical": FIELDS[c].critical,
-                   "current": _fact(facts[(c, p)], case) if (c, p) in facts else None}
-                  for c, p in expected_slots(a.latest_fy)],
+                   "current": _fact(facts[(c, p)], case) if (c, p) in facts else None, "spare": spare}
+                  for c, p, spare in _slots(case)],
         "documents": [{k: getattr(d, k) for k in ("id", "filename", "kind", "page_count", "sha256", "actor", "created_at")}
                       | {"as_of": case.infos[d.id].as_of if d.id in case.infos else None,
                          "owner": case.metas[d.id].owner if d.id in case.metas else "",

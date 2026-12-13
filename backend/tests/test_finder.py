@@ -55,7 +55,8 @@ def test_another_page_with_another_value_is_reported(client):
     assert any("page 1 shows 4,999.00" in x for x in r["summary"]["skipped"])
 
 
-@pytest.mark.parametrize("text", ["Price Band: ₹475 to ₹500 per Equity Share", "Price band of Rs. 475 per Equity Share to Rs. 500 per Equity Share"])
+@pytest.mark.parametrize("text", ["Price Band: ₹475 to ₹500 per Equity Share", "Price band of Rs. 475 per Equity Share to Rs. 500 per Equity Share",
+                                  "Price Range Rs. 475 to Rs. 500 per Equity Share"])
 def test_price_band_sentence(client, text):
     import pymupdf
     doc = pymupdf.open()
@@ -262,3 +263,35 @@ def test_anchor_table_is_used_only_when_it_adds_up(client):
 def test_anchor_table_that_does_not_add_up_is_refused(client, page):
     r = run(client, make(page), kind="Anchor letter").json()
     assert fact(r["appraisal"], "ANCHOR.SHARES") is None and any("was not used" in n for n in r["summary"]["skipped"])
+
+
+def test_months_after_the_last_full_year_are_kept_apart(client):
+    got = facts(client, [(150, 86, "Three months ended"), (170, 100, "June 30, 2026"), (270, 86, "Three months ended"), (290, 100, "June 30, 2025"),
+                         (400, 86, "Year ended"), (395, 100, "March 31, 2026"), (50, 130, "Profit before tax"),
+                         (200, 130, "(12.00)"), (320, 130, "9.00"), (425, 130, "80.00")])
+    assert got == {("INTERIM.PBT", "-"): "(12.00)", ("FIN.PBT", "FY2026"): "80.00", ("INTERIM.PERIOD", "-"): "Three months ended June 30, 2026"}
+
+
+def test_profit_before_exceptional_items_is_its_own_row(client):
+    got = facts(client, [*YEARS, (50, 125, "Profit / (Loss) before exceptional"), (50, 138, "items and tax"), (300, 138, "90.00"), (390, 138, "75.00"),
+                         (50, 160, "Exceptional items"), (300, 160, "10.00"), (390, 160, "-"),
+                         (50, 180, "Profit before tax"), (300, 180, "80.00"), (390, 180, "75.00")])
+    assert got == {("FIN.PBEI", "FY2026"): "90.00", ("FIN.PBEI", "FY2025"): "75.00", ("FIN.PBT", "FY2026"): "80.00", ("FIN.PBT", "FY2025"): "75.00"}
+
+
+PEER_TABLE = [(50, 60, "Comparison with listed industry peers"), (300, 80, "EPS"), (300, 92, "(Diluted)"), (380, 80, "P/E"), (430, 80, "RoNW"), (500, 80, "NAV"),
+              (50, 120, "X Limited"), (305, 120, "5.00"), (380, 120, "[\u25cf]"), (430, 120, "9.00%"), (500, 120, "50.00"),
+              (50, 145, "Alpha Glass Ltd.*"), (305, 145, "4.00"), (380, 145, "30.00"), (430, 145, "11.50%"), (500, 145, "40.00"),
+              (50, 170, "Beta Glass Limited"), (305, 170, "(2.00)"), (380, 170, "NA"), (430, 170, "(3.00%)"), (500, 170, "20.00"), (50, 200, "Source: filings")]
+
+
+def test_peer_table(client):
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for x, y, text in PEER_TABLE:
+        page.insert_htmlbox(pymupdf.Rect(x, y - 10, x + 200, y + 8), text)
+    v = view(run(client, doc.tobytes()), 200)["appraisal"]
+    got = {(f["code"][5:], f["period"]): f["current"]["display"] for f in v["facts"] if f["current"]}
+    assert got == {("NAME", "PEER1"): "Alpha Glass Ltd.", ("EPS", "PEER1"): "\u20b94.00", ("PE", "PEER1"): "30.00x", ("RONW", "PEER1"): "11.50%", ("NAV", "PEER1"): "\u20b940.00",
+                   ("NAME", "PEER2"): "Beta Glass Limited", ("EPS", "PEER2"): "\u20b9-2.00", ("RONW", "PEER2"): "-3.00%", ("NAV", "PEER2"): "\u20b920.00"}

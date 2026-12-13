@@ -85,6 +85,14 @@ def _rating(values, rule):
     return c
 
 
+def since_year_end(values) -> str:
+    """The result after the last full year, which a rule on full years would not show."""
+    pat, covers = values.get(("INTERIM.PAT", "-"), MISSING), values.get(("INTERIM.PERIOD", "-"), MISSING)
+    if not pat.ok:
+        return ""
+    return f"{display(pat.number, 'INR')}{', a loss' if pat.number < 0 else ''} ({covers.text if covers.ok else 'period not recorded'})"
+
+
 def _profitability(values, latest_fy, count):
     c, loss = Check("R3", ""), []
     parts = []
@@ -97,12 +105,17 @@ def _profitability(values, latest_fy, count):
         if v.number <= 0:
             loss.append(p)
     c.actual = "; ".join(parts)
+    if later := since_year_end(values):
+        c.actual += f"; since then {later}"
     if loss:  # certain, whatever the unsettled years turn out to be
         c.status, c.trace = "FAIL", f"No profit in {', '.join(loss)}."
     elif c.blocking:
         c.status, c.trace = "BLOCKED", "Not every year is settled."
     else:
         c.status, c.trace = "PASS", f"Profit above zero in each of the last {count} years."
+        pat = values.get(("INTERIM.PAT", "-"), MISSING)
+        c.trace += (" The rule tests full years only, and the company made a loss since then." if pat.ok and pat.number < 0
+                    else "" if pat.ok else " Results since the last full year are not recorded.")
     return c
 
 
