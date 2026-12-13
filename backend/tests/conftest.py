@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from attestra import ledger
+from attestra.store import ledger
 from attestra.api import create_app
 
 PASSWORD = "test-password"

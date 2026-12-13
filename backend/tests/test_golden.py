@@ -6,7 +6,10 @@ import formulas
 import pytest
 from openpyxl import load_workbook
 
-from attestra import calc, ledger, sample, workflow, working
+from attestra.core import calc
+from attestra.outputs import working
+from attestra.store import ledger
+from attestra.workflow import cases, sample
 
 CR = D(10) ** 7
 KEY = {
@@ -55,7 +58,7 @@ KEY = {
 
 @pytest.fixture
 def case(s):
-    return workflow.load(s, sample.load(s, "t", pending=False, proposal="20"))
+    return cases.load(s, sample.load(s, "t", pending=False, proposal="20"))
 
 
 def test_matches_answer_key(case):
@@ -88,5 +91,5 @@ def test_excel_recalculates_to_the_same_numbers(case, tmp_path):
 def test_source_text_cannot_become_a_formula(s):
     a = ledger.create_appraisal(s, "=1+1", 2026, "t")
     ledger.propose(s, a, "t", "ISSUER.GROUP", "-", '=HYPERLINK("http://x")', source="=2+2")
-    wb = load_workbook(BytesIO(working.build(workflow.load(s, a), [], "h")))
+    wb = load_workbook(BytesIO(working.build(cases.load(s, a), [], "h")))
     assert not [c.coordinate for ws in wb for row in ws for c in row if c.data_type == "f"]

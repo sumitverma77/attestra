@@ -11,13 +11,16 @@ from sqlalchemy import func, select, text
 from test_api import fact, view
 from test_pages import TABLE, make, upload
 
-from attestra import ai, ledger, note, sample, scenario, workflow
-from attestra.pages import Pdf
+from attestra.ai import claude
+from attestra.outputs import note
+from attestra.store import ledger
+from attestra.workflow import cases, sample, scenario
+from attestra.documents.pages import Pdf
 
 
 @pytest.fixture
 def case(s):
-    return workflow.load(s, sample.load(s, "t", pending=False, proposal="20"))
+    return cases.load(s, sample.load(s, "t", pending=False, proposal="20"))
 
 
 @pytest.mark.parametrize("body,bad", [
@@ -125,9 +128,9 @@ def ai_page(client, monkeypatch):
     def run(*found):
         def fake(system, user, schema):
             asked.append(user)
-            return ai.Findings(items=[ai.Found(**f) for f in found] if len(asked) == 1 else [])
+            return claude.Findings(items=[claude.Found(**f) for f in found] if len(asked) == 1 else [])
         asked.clear()
-        monkeypatch.setattr(ai, "ask", fake)
+        monkeypatch.setattr(claude, "ask", fake)
         r = client.post(f"/api/appraisals/{v['id']}/documents/{v['documents'][0]['id']}/extract")
         return view(r, 200), asked
     return words, run
@@ -168,10 +171,10 @@ def test_ai_does_not_replace_a_value_from_the_same_document(ai_page):
 def test_ai_draft_with_a_number_is_refused(client, monkeypatch):
     v = view(client.post("/api/sample"))
     url = f"/api/appraisals/{v['id']}/note/STRENGTHS/draft"
-    monkeypatch.setattr(ai, "ask", lambda *a: ai.Draft(paragraphs=["Revenue grew 25%."]))
+    monkeypatch.setattr(claude, "ask", lambda *a: claude.Draft(paragraphs=["Revenue grew 25%."]))
     assert client.post(url).status_code == 503
     sent = []
-    monkeypatch.setattr(ai, "ask", lambda system, user, schema: sent.append(user) or ai.Draft(
+    monkeypatch.setattr(claude, "ask", lambda system, user, schema: sent.append(user) or claude.Draft(
         paragraphs=["Revenue grew {{CALC.REV_GROWTH@FY2026}}."]))
     v = view(client.post(url), 200)
     n = next(n for n in v["note"] if n["id"] == "STRENGTHS")
@@ -196,7 +199,7 @@ def test_database_works_with_rows_from_before(s):
     """New tables only: an appraisal made by an earlier version has no document_info row."""
     a = sample.load(s, "t")
     s.execute(text("DELETE FROM document_info"))
-    assert workflow.files(workflow.load(s, a))
+    assert cases.files(cases.load(s, a))
 
 
 @pytest.mark.parametrize("stop,ok", [("end_turn", True), ("refusal", False), ("max_tokens", False)])
@@ -227,10 +230,10 @@ def test_ai_request_on_the_wire(monkeypatch, stop, ok):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     try:
         if ok:
-            assert ai.ask("s", "u", ai.Draft).paragraphs == ["Fine."]
+            assert claude.ask("s", "u", claude.Draft).paragraphs == ["Fine."]
         else:
-            with pytest.raises(ai.AiError, match=stop):
-                ai.ask("s", "u", ai.Draft)
+            with pytest.raises(claude.AiError, match=stop):
+                claude.ask("s", "u", claude.Draft)
     finally:
         server.shutdown()
     body = seen["body"]

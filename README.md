@@ -28,7 +28,7 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 ## Before real use
 
 - The Investment Policy clauses, limits and SME rules are confidential, so they are not included. Compliance enters them under **Policy rules**, or fills the form from a rules file, and a second officer approves them. Nothing can be submitted until then.
-- NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `workflow.py`).
+- NSE data is treated as stale after one day. This is a placeholder until the policy says otherwise (`FRESH_DAYS` in `backend/attestra/workflow/cases.py`).
 - To let other people connect, follow [docs/deploy.md](docs/deploy.md), or [docs/aws.md](docs/aws.md) for AWS with Terraform and a release pipeline. It sets up HTTPS, PostgreSQL, backups and a code that protects first-time setup. An admin can reset passwords. There is no single sign-on yet.
 - The audit hash is printed in each file. Copies held outside the app are what reveal a rewritten database; there is no separate write-once log.
 - AI suggestions have been tested with a stand-in service only. The table reader was measured on three real prospectuses it had never seen (the three newest on SEBI's list on 12 December 2026: two manufacturers and one lender). Of 81 yearly figures it got 75 right (93%), 0 wrong, and left 6 blank. After fixes it gets 78 right on those same files, but only the first score is a fair measure. The last 3 are a total that the prospectus never prints, so the reader points to its two parts. The sample is small, and it covers only nine financial items, not prices, promoter holdings or text such as risks.
@@ -38,6 +38,35 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 Row, column and scale are suggested by rules, and can be wrong on unusual layouts such as merged or rotated cells. They are shown for a person to check before verifying.
 
 Page reading uses PyMuPDF, which is licensed under AGPL or a commercial licence. Check that this suits you before distributing or hosting the app.
+
+## Where things are
+
+```
+backend/attestra/
+  api/         web addresses, one file per area
+  core/        fields, numbers, calculations, policy checks (no database or network)
+  documents/   reading PDFs, tables and anchor letters
+  ai/          the optional Claude service
+  workflow/    an appraisal from draft to approval, conflicts, scenarios, the sample
+  outputs/     Word note, Excel working, the bank's templates
+  store/       database: facts, documents, audit trail, users, policy versions
+  data/        default policy rules and note layout
+backend/tests/ tests
+frontend/src/  App.jsx, screens/ (one file per screen), components/ (shared parts)
+infra/         AWS, with Terraform
+deploy/        running on any server with Docker
+docs/          guides and the design
+.github/       tests and releases
+```
+
+| To add | Change |
+|---|---|
+| A field | `core/fields.py`, and its row labels in `documents/finder.py` if the reader should find it |
+| A calculation | `core/calc.py`, with its answer in `tests/test_golden.py` |
+| A policy rule | `data/policy_pack.json` and `core/policy.py` |
+| A note section | `data/note_template.json` |
+| A web address | the matching file in `api/` |
+| A screen | a file in `frontend/src/screens/`, listed in `App.jsx` |
 
 ## Run it
 

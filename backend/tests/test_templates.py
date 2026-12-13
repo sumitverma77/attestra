@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 from test_api import view
 from test_workflow import act, approved, confirm_all, ready  # noqa: F401
 
-from attestra import templates
+from attestra.outputs import templates
 
 
 def word(*lines, change=None):

@@ -2,9 +2,9 @@ import pymupdf
 import pytest
 from test_api import fact, view
 
-from attestra import api
-from attestra.fields import OWN
-from attestra.pages import PageError, Pdf, confirm, header_warning, pick
+from attestra.api import deps
+from attestra.core.fields import OWN
+from attestra.documents.pages import PageError, Pdf, confirm, header_warning, pick
 
 
 def make(items, rotate=0, size=(595, 842)):
@@ -91,7 +91,7 @@ def test_upload_rules(client, opened, monkeypatch):
     assert upload(client, opened, make([(9, 9, "x")]), kind="Nope").status_code == 422
     locked = pymupdf.open(stream=make([(9, 9, "x")])).tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="p")
     assert "password" in upload(client, opened, locked).text
-    monkeypatch.setattr(api, "MAX_UPLOAD", 10)
+    monkeypatch.setattr(deps, "MAX_UPLOAD", 10)
     assert upload(client, opened, b"x" * 11).status_code == 413
 
 
