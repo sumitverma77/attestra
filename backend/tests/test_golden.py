@@ -41,6 +41,7 @@ KEY = {
     ("ISSUE_SIZE", "-", "UPPER"): 250 * CR,            # 200 cr fresh + 10 lakh shares at 500
     ("BOOK_PER_SHARE", "-", "-"): D(60),               # 300 cr / 5 cr shares
     ("EPS_POST", "-", "UPPER"): D(100) / 9,            # 60 cr / 5.4 cr shares
+    ("PEER_MEDIAN", "-", "-"): D(40),                  # middle of 36, 40 and 46
     ("PE_PREMIUM", "-", "UPPER"): D("0.125"),          # 45 / 40 - 1
     ("LISTING_PREMIUM", "-", "UPPER"): D("0.1"),       # 50 / 500
     ("ANCHOR_TOP5", "-", "-"): D("0.6"),

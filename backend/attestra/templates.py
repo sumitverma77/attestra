@@ -22,7 +22,7 @@ from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from . import note, working
 from .calc import BY_CODE, CASES
-from .fields import FIELDS, OWN
+from .fields import FIELDS, OWN, PEERS, when as spoken
 from .ledger import Base, LedgerError, new_id, now
 from .numbers import SCALES
 from .policy import PACK
@@ -456,7 +456,7 @@ def _source(case, at, r) -> str:
 
 def _label(at) -> str:
     if at[0] == "fact":
-        return FIELDS[at[1]].label + ("" if at[2] == "-" else f" {at[2]}")
+        return f"{FIELDS[at[1]].label} {spoken(at[2])}".strip()
     case = {"LOWER": " at the lower band", "UPPER": " at the upper band"}.get(at[3], "")
     return BY_CODE[at[1]].label + ("" if at[2] == "-" else f" {at[2]}") + case
 
@@ -511,15 +511,15 @@ def _number(case, at):
 
 # Starter files
 
-def _whens(scope, yearly):
-    return CASES if scope == "CASE" else ("LATEST", "PRIOR", "EARLIEST") if yearly else ("",)
+def _whens(scope, yearly, peer=False):
+    return PEERS if peer else CASES if scope == "CASE" else ("LATEST", "PRIOR", "EARLIEST") if yearly else ("",)
 
 
 def catalogue() -> list[tuple[str, str]]:
     """Every figure that can be used, with its reference."""
     rows = []
     for code, f in FIELDS.items():
-        rows += [(f"{f.label} {w.lower()}".strip(), f"{{{{{code}{'@' + w if w else ''}}}}}") for w in _whens(None, f.yearly)]
+        rows += [(f"{f.label} {w.lower()}".strip(), f"{{{{{code}{'@' + w if w else ''}}}}}") for w in _whens(None, f.yearly, f.peer)]
     for d in BY_CODE.values():
         rows += [(f"{d.label} {w.lower()}".strip(), f"{{{{CALC.{d.code}{'@' + w if w else ''}}}}}")
                  for w in _whens(d.scope, d.scope in {"YEAR", "GROWTH"})]

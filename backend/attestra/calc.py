@@ -8,7 +8,7 @@ import ast
 from dataclasses import dataclass, field
 from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Context, Decimal, localcontext
 
-from .fields import PROPOSAL, SUBSCRIPTION, describe, years
+from .fields import FIELDS, PEERS, PROPOSAL, SUBSCRIPTION, describe, years
 
 CONTEXT = Context(prec=34, rounding=ROUND_HALF_EVEN)
 CASES = ["LOWER", "UPPER"]
@@ -37,6 +37,7 @@ class Def:
     inputs: dict[str, str]
     positive: tuple[str, ...] = ()  # sub-expressions that must be above zero
     note: str = ""
+    instead: dict[str, str] = field(default_factory=dict)  # used, and said so, when the first choice is not recorded
 
 
 @dataclass
@@ -65,8 +66,8 @@ DEFS = [
     Def("PAT_CAGR", "PAT CAGR, two years", "FRACTION", "ONCE", "sqrt(now / first) - 1",
         {"now": "FIN.PAT@latest", "first": "FIN.PAT@earliest"}, ("now", "first")),
     Def("EBITDA", "EBITDA", "INR", "YEAR", "pbt + fin_cost + da - other_income",
-        {"pbt": "FIN.PBT@t", "fin_cost": "FIN.FIN_COST@t", "da": "FIN.DA@t", "other_income": "FIN.OTHER_INCOME@t"},
-        note="Excludes other income"),
+        {"pbt": "FIN.PBEI@t", "fin_cost": "FIN.FIN_COST@t", "da": "FIN.DA@t", "other_income": "FIN.OTHER_INCOME@t"},
+        note="Before exceptional items, excludes other income", instead={"pbt": "FIN.PBT@t"}),
     Def("EBITDA_MARGIN", "EBITDA margin", "FRACTION", "YEAR", "ebitda / revenue",
         {"ebitda": "CALC.EBITDA@t", "revenue": "FIN.REV_OPS@t"}, ("revenue",)),
     Def("PAT_MARGIN", "PAT margin", "FRACTION", "YEAR", "pat / revenue",
@@ -95,8 +96,11 @@ DEFS = [
         {"equity": "FIN.TOTAL_EQUITY@latest", "shares": "CAP.PRE_ISSUE_SHARES"}, ("shares",), "Before the issue"),
     Def("PE_POST", "P/E", "X", "CASE", "mcap / pat",
         {"mcap": "CALC.POST_ISSUE_MCAP", "pat": "FIN.PAT@latest"}, ("pat",), "Post-issue, latest full year"),
+    Def("PEER_MEDIAN", "Peer median P/E", "X", "ONCE", "median(peers)", {"peers": "PEER.PE@peers"}, (),
+        "Of the listed peers with a P/E"),
     Def("PE_PREMIUM", "P/E premium or discount to peers", "FRACTION", "CASE", "pe / peer - 1",
-        {"pe": "CALC.PE_POST", "peer": "MARKET.PEER_PE"}, ("peer",)),
+        {"pe": "CALC.PE_POST", "peer": "CALC.PEER_MEDIAN"}, ("peer",), "Against the peer median",
+        {"peer": "MARKET.PEER_PE"}),
     Def("LISTING_PREMIUM", "Indicated listing premium", "FRACTION", "CASE", "premium / price",
         {"premium": "MARKET.GMP", "price": _PRICE}, ("price",), "From the grey market: unofficial and volatile"),
     Def("EV", "Enterprise value", "INR", "CASE", "mcap + borrowings - cash",
@@ -159,6 +163,9 @@ def _evaluate(node, names):
         return _evaluate(node.args[0], names).to_integral_value(ROUND_FLOOR)
     if isinstance(node, ast.Call) and node.func.id == "sqrt":
         return _evaluate(node.args[0], names).sqrt()
+    if isinstance(node, ast.Call) and node.func.id == "median":
+        ranked = sorted(names[node.args[0].id])
+        return (ranked[(len(ranked) - 1) // 2] + ranked[len(ranked) // 2]) / 2
     raise ValueError(f"Unsupported expression: {ast.dump(node)}")
 
 
@@ -172,7 +179,9 @@ def to_excel(expr: str, cells: dict[str, str]) -> str:
             op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}[type(node.op)]
             return f"({walk(node.left)}{op}{walk(node.right)})"
         inner = walk(node.args[0])
-        return f"SQRT({inner})" if node.func.id == "sqrt" else f"ROUNDDOWN({inner},0)"
+        if node.func.id in {"sqrt", "median"}:
+            return f"{node.func.id.upper()}({inner})"
+        return f"ROUNDDOWN({inner},0)"
     return "=" + walk(ast.parse(expr, mode="eval").body)
 
 
@@ -202,10 +211,39 @@ def compute(values: dict[tuple[str, str], Value], latest_fy: int) -> dict[tuple,
     return out
 
 
+def _absent(kind, code, rest, values, done) -> bool:
+    if kind == "calc":
+        return done[(code, *rest)].status == "MISSING_INPUT"
+    return values.get((code, rest[0]), Value(reason="MISSING")).reason in {"MISSING", "NOT_APPLICABLE"}
+
+
+def _many(name, code, values, names, inputs, problems):
+    """One input made of every peer that has a value. A peer without a P/E, such as one making a loss, is left out."""
+    numbers = []
+    for p in PEERS:
+        v = values.get((code, p), Value(reason="MISSING"))
+        if v.reason in {"MISSING", "NOT_APPLICABLE"}:
+            continue
+        inputs.append({"name": name, "kind": "fact", "code": code, "period": p, "version_id": v.version_id})
+        if v.ok:
+            numbers.append(v.number)
+        else:
+            problems.append(("BLOCKED_INPUT", describe(code, p, v.reason)))
+    if not inputs:
+        problems.append(("MISSING_INPUT", f"{FIELDS[code].label}: missing"))
+    names[name] = numbers
+
+
 def _one(d: Def, t, case, periods, values, done) -> Result:
-    names, inputs, problems = {}, [], []
+    names, inputs, problems, told = {}, [], [], []
     for name, ref in d.inputs.items():
+        if ref.endswith("@peers"):
+            _many(name, ref.partition("@")[0], values, names, inputs, problems)
+            continue
         kind, code, *rest = _locate(ref, t, case, periods)
+        if name in d.instead and _absent(kind, code, rest, values, done):
+            kind, code, *rest = _locate(d.instead[name], t, case, periods)
+            told.append(f"{FIELDS[code].label} was used, because {'no peer P/E' if code == 'MARKET.PEER_PE' else 'the figure before exceptional items'} is not recorded")
         if kind == "fact":
             v = values.get((code, rest[0]), Value(reason="MISSING"))
             inputs.append({"name": name, "kind": "fact", "code": code, "period": rest[0], "version_id": v.version_id})
@@ -235,4 +273,5 @@ def _one(d: Def, t, case, periods, values, done) -> Result:
                 result.detail = f"{guard} is {'zero' if g == 0 else 'negative'}"
                 return result
         result.value = _evaluate(ast.parse(d.expr, mode="eval"), names)
+    result.detail = "; ".join(told)
     return result

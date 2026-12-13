@@ -155,6 +155,11 @@ def _stale(case, at: datetime):
                 yield d
 
 
+def interim_loss(values) -> str | None:
+    v = values.get(("INTERIM.PAT", "-"))
+    return policy.since_year_end(values) if v and v.ok and v.number < 0 else None
+
+
 def exceptions(case: Case) -> list[dict]:
     """Everything a reviewer should know. `blocks` marks what stops submission."""
     out = []
@@ -165,6 +170,10 @@ def exceptions(case: Case) -> list[dict]:
     for code, period in expected_slots(case.a.latest_fy):
         f, v = FIELDS[code], case.facts.get((code, period))
         subject = f"{code} {period}"
+        if v is None and f.peer and not (code != "PEER.NAME" and ("PEER.NAME", period) in case.facts):
+            continue  # companies have different numbers of peers
+        if v is None and code == "MARKET.PEER_PE" and any(c == "PEER.PE" for c, _ in case.facts):
+            continue
         if v is None or v.status == "REJECTED":
             add("MISSING", "CRITICAL" if f.critical else "MINOR",
                 describe(code, period, "MISSING" if v is None else "REJECTED"), f.critical, subject)
@@ -194,6 +203,10 @@ def exceptions(case: Case) -> list[dict]:
     premium, taken = (case.values.get((f"MARKET.{c}", "-")) for c in ("GMP", "GMP_DATE"))
     if premium and premium.ok and not (taken and taken.ok):
         add("CONSISTENCY", "MAJOR", "The grey market premium has no date, so it cannot be judged", False, "MARKET.GMP -")
+    if loss := interim_loss(case.values):
+        add("CONSISTENCY", "MAJOR", f"The company made a loss after the last full year: {loss}", False, "INTERIM.PAT -")
+    if not any(c == "PEER.NAME" for c, _ in case.facts):
+        add("MISSING", "MINOR", "Listed peers: missing", False, "PEER.NAME PEER1")
     for d in _stale(case, datetime.now(timezone.utc)):
         add("STALE_DATA", "CRITICAL", f"{d.filename} was taken {case.infos[d.id].as_of}. Upload a newer copy", True,
             "DOCUMENT")
@@ -245,6 +258,8 @@ def to_sign(s, case: Case) -> list[dict]:
             items.append((f"JUDGEMENT:{v.id}", f"{FIELDS[code].label}: {v.raw}. Reason: {v.reason}", False))
         if code in ZERO_IF_NONE and v.status == "NOT_APPLICABLE":
             items.append((f"ZERO:{v.id}", f"{FIELDS[code].label} counted as zero. Reason: {v.reason}", False))
+    if loss := interim_loss(case.values):
+        items.append((f"INTERIM:{case.facts[('INTERIM.PAT', '-')].id}", f"Loss after the last full year: {loss}", True))
     settled = set()
     for c in case.conflicts:
         if c.resolution and c.resolution.kind == "MATERIAL":

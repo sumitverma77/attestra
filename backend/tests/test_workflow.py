@@ -379,3 +379,40 @@ def test_offer_for_sale_only_counts_the_fresh_issue_as_zero(people, client, read
     assert any("counted as zero" in i["text"] for i in v["review"]["to_sign"]), "a checker must confirm it"
     r = act(people("checker"), v, "approve", ok=False, content_hash=v["review"]["content_hash"])
     assert r.status_code == 422
+
+
+def test_a_loss_after_the_last_full_year_is_shown_and_signed(people, client, ready):
+    rule = lambda v: next(c for c in v["checks"] if c["rule_id"] == "R3")
+    assert "₹16.00 cr" in rule(ready)["actual"]
+    v = put(client, ready, "INTERIM.PAT", "(7)", scale="CRORE")
+    r3 = rule(v)
+    assert r3["status"] == "PASS" and "a loss" in r3["actual"] and "made a loss since" in r3["trace"]
+    assert any("loss after the last full year" in e["detail"] for e in v["exceptions"])
+    v = act(client, v, "submit")
+    assert any(i["subject"].startswith("INTERIM:") and i["needs_remark"] for i in v["review"]["to_sign"])
+
+
+def test_ebitda_leaves_out_exceptional_items_when_they_are_known(client, ready):
+    ebitda = lambda v: next(r for r in v["results"] if r["code"] == "EBITDA" and r["period"] == "FY2026")
+    v = put(client, ready, "FIN.PBEI", "85", "FY2026", scale="CRORE", column_header="Fiscal 2026")
+    assert ebitda(v)["display"] == "\u20b9105.00 cr"
+    old = fact(v, "FIN.PBEI", "FY2026")
+    v = view(client.post(f"/api/appraisals/{v['id']}/facts/not-applicable", json={"code": "FIN.PBEI", "period": "FY2026",
+             "base_version": old["version_no"], "reason": "Not printed"}))
+    assert ebitda(v)["display"] == "\u20b9100.00 cr" and "Profit before tax was used" in ebitda(v)["detail"]
+
+
+def test_peer_median_waits_for_every_peer_and_falls_back(client, ready):
+    result = lambda v, code: next(r for r in v["results"] if r["code"] == code and r["case"] in {"-", "UPPER"})
+    v = put(client, ready, "PEER.NAME", "Fourth Limited", "PEER4")
+    v = put(client, v, "PEER.PE", "50", "PEER4", verify=False)
+    assert result(v, "PEER_MEDIAN")["status"] == "BLOCKED_INPUT"
+    f = fact(v, "PEER.PE", "PEER4")
+    v = view(client.post(f"/api/appraisals/{v['id']}/facts/{f['id']}/decision", json={"verified": True}), 200)
+    assert result(v, "PEER_MEDIAN")["display"] == "43.00x"
+    for i in range(1, 5):
+        old = fact(v, "PEER.PE", f"PEER{i}")
+        v = view(client.post(f"/api/appraisals/{v['id']}/facts/not-applicable", json={"code": "PEER.PE", "period": f"PEER{i}",
+                 "base_version": old["version_no"], "reason": "Loss"}))
+    assert result(v, "PEER_MEDIAN")["status"] == "MISSING_INPUT"
+    assert result(v, "PE_PREMIUM")["display"] == "12.50%" and "Peer average P/E was used" in result(v, "PE_PREMIUM")["detail"]

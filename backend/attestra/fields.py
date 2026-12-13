@@ -12,14 +12,15 @@ class Field:
     code: str
     label: str
     section: str
-    unit: str  # INR, INR_PER_SHARE, SHARES, X (times), TEXT, or a key of CHOICES
+    unit: str  # INR, INR_PER_SHARE, SHARES, X (times), PERCENT, TEXT, or a key of CHOICES
     yearly: bool = False
     may_be_negative: bool = False
     critical: bool = True  # must be settled before submission
+    peer: bool = False  # one value per listed peer
 
     @property
     def numeric(self) -> bool:
-        return self.unit in {"INR", "INR_PER_SHARE", "SHARES", "X", "COUNT"}
+        return self.unit in {"INR", "INR_PER_SHARE", "SHARES", "X", "COUNT", "PERCENT"}
 
 
 # "Not applicable" means zero: an offer for sale only has no fresh issue, and there may be no lock-in
@@ -28,6 +29,9 @@ PROPOSAL = "PROP.APPLICATION_AMOUNT"
 SUBSCRIPTION = "PROP.EXPECTED_SUBSCRIPTION"
 CONFLICT_FREE, TECH_LED = "COND.NO_CONFLICT", "ISSUER.TECH_LED"
 OWN = {PROPOSAL, SUBSCRIPTION, CONFLICT_FREE, TECH_LED}  # the bank's own judgement: needs a reason, not a source page
+PEERS = [f"PEER{i}" for i in range(1, 7)]
+# The months after the last full year, next to the yearly field each one continues
+INTERIM = {"FIN.REV_OPS": "INTERIM.REV_OPS", "FIN.PBT": "INTERIM.PBT", "FIN.PAT": "INTERIM.PAT"}
 INTERNAL = {"Exposure", "Proposal", "Conditions"}  # sections built from the bank's own data
 
 
@@ -48,6 +52,11 @@ _F = [
     Field("FIN.CASH", "Cash and cash equivalents", "Financials", "INR", True),
     _extra("FIN.CFO", "Net cash from operating activities", "Financials", "INR", True, True),
     _extra("FIN.EPS_DILUTED", "Diluted earnings per share", "Financials", "INR_PER_SHARE", True, True),
+    _extra("FIN.PBEI", "Profit before exceptional items and tax", "Financials", "INR", True, True),
+    _extra("INTERIM.PERIOD", "Period covered", "Since the last full year"),
+    _extra("INTERIM.REV_OPS", "Revenue since the last full year", "Since the last full year", "INR"),
+    _extra("INTERIM.PBT", "Profit before tax since the last full year", "Since the last full year", "INR", False, True),
+    _extra("INTERIM.PAT", "Profit after tax since the last full year", "Since the last full year", "INR", False, True),
     Field("PRICE.LOWER", "Price band: lower", "Issue", "INR_PER_SHARE"),
     Field("PRICE.UPPER", "Price band: upper", "Issue", "INR_PER_SHARE"),
     Field("ISSUE.LOT_SIZE", "Lot size", "Issue", "SHARES"),
@@ -83,6 +92,10 @@ _F = [
     _extra("MARKET.GMP_DATE", "Grey market premium taken on", "Market"),
     _extra("MARKET.SUBSCRIPTION", "Subscription", "Market", "X"),
     _extra("MARKET.PEER_PE", "Peer average P/E", "Market", "X"),
+    *(Field(code, label, "Peers", unit, False, negative, critical=False, peer=True) for code, label, unit, negative in (
+        ("PEER.NAME", "Listed peer", "TEXT", False), ("PEER.PE", "Peer P/E", "X", False),
+        ("PEER.EPS", "Peer diluted EPS", "INR_PER_SHARE", True), ("PEER.RONW", "Peer return on net worth", "PERCENT", True),
+        ("PEER.NAV", "Peer net asset value per share", "INR_PER_SHARE", True))),
     _extra("RATING.AGENCY", "Rating agency", "Rating"),
     _extra("RATING.DATE", "Rating date", "Rating"),
     Field("RATING.GRADE", "Credit rating", "Rating", "RATING"),
@@ -115,10 +128,19 @@ def years(latest_fy: int) -> list[str]:
     return [f"FY{latest_fy - i}" for i in range(3)]
 
 
+def periods(f: Field, latest_fy: int) -> list[str]:
+    return years(latest_fy) if f.yearly else PEERS if f.peer else ["-"]
+
+
+def when(period: str) -> str:
+    """How a period is written for people."""
+    return "" if period == "-" else period.replace("PEER", "peer ")
+
+
 def expected_slots(latest_fy: int) -> list[tuple[str, str]]:
-    return [(f.code, p) for f in _F for p in (years(latest_fy) if f.yearly else ["-"])]
+    return [(f.code, p) for f in _F for p in periods(f, latest_fy)]
 
 
 def describe(code: str, period: str, reason: str) -> str:
     """For example: 'Profit for the year FY2026: unverified'."""
-    return f"{FIELDS[code].label}{'' if period == '-' else ' ' + period}: {reason.lower().replace('_', ' ')}"
+    return f"{FIELDS[code].label}{'' if period == '-' else ' ' + when(period)}: {reason.lower().replace('_', ' ')}"

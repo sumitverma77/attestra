@@ -308,7 +308,7 @@ def _clean(code, raw, scale) -> tuple[str, str, str | None]:
         return raw, "UNITS", None
     if f.unit == "INR_PER_SHARE" and scale != "UNITS":
         raise LedgerError("A price per share is always in rupees.")
-    n = normalise(raw, scale)
+    n = normalise(raw.replace("%", "") if f.unit == "PERCENT" else raw, scale)
     if n < 0 and not f.may_be_negative:
         raise LedgerError(f"{f.label} cannot be negative.")
     if f.unit in {"SHARES", "COUNT"} and n != n.to_integral_value():

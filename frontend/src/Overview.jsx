@@ -52,7 +52,7 @@ export default function Overview({ data, user, go }) {
   const mine = steps.find((s) => !s.done && s.role === role && (s.tab !== "Review" || s === next)) ?? null;
   const focus = mine ?? next;
   const ratio = (code) => data.results.find((r) => r.code === code && ["UPPER", "-"].includes(r.case) && ["-", data.years[0]].includes(r.period));
-  const ready = data.facts.filter(settled).length;
+  const ready = data.facts.filter(settled).length, total = data.facts.filter((f) => !f.spare).length;
   const cited = data.facts.filter((f) => f.current && !PROPOSAL.includes(f.code) && f.current.status !== "NOT_APPLICABLE");
   const linked = cited.filter((f) => f.current.evidence?.box).length;
   const by = (s) => data.checks.filter((c) => c.status === s).length;
@@ -69,7 +69,7 @@ export default function Overview({ data, user, go }) {
       <div><small>All steps done</small><h2>Approved</h2><p>The final files are ready to download.</p></div>
       <button className="primary" onClick={() => go("Review")}>Get the files</button></>}</div>
     <div className="tiles">
-      <Tile label="Facts settled" value={`${ready} of ${data.facts.length}`} share={ready / data.facts.length} sub="Only verified facts reach the calculations" />
+      <Tile label="Facts settled" value={`${ready} of ${total}`} share={ready / total} sub="Only verified facts reach the calculations" />
       <Tile label="Matched to a page" value={cited.length ? `${Math.floor(linked / cited.length * 100)}%` : "None yet"} share={linked / (cited.length || 1)} sub={`${linked} of ${cited.length} values found in place on the page`} />
       <Tile label="Policy checks passed" value={`${by("PASS")} of ${testable}`} share={by("PASS") / testable} tone={by("FAIL") ? "bad" : ""} sub={by("FAIL") ? `${by("FAIL")} failed` : "None failed"} />
       <Tile label="Stopping submission" value={blocking} sub={blocking ? "Listed under Open items" : "Nothing is in the way"} />

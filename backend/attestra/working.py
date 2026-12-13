@@ -9,8 +9,8 @@ from .calc import BY_CODE, to_excel
 from .fields import FIELDS, OWN, expected_slots
 from .ledger import confidentiality
 
-FORMATS = {"INR": "#,##0.00", "INR_PER_SHARE": "#,##0.00", "SHARES": "#,##0", "FRACTION": "0.00%", "X": '0.00"x"', "COUNT": "#,##0"}
-UNITS = {"INR": "₹", "INR_PER_SHARE": "₹ per share", "SHARES": "shares", "FRACTION": "%", "X": "times", "COUNT": "number"}
+FORMATS = {"INR": "#,##0.00", "INR_PER_SHARE": "#,##0.00", "SHARES": "#,##0", "FRACTION": "0.00%", "X": '0.00"x"', "COUNT": "#,##0", "PERCENT": '0.00"%"'}
+UNITS = {"INR": "₹", "INR_PER_SHARE": "₹ per share", "SHARES": "shares", "FRACTION": "%", "X": "times", "COUNT": "number", "PERCENT": "%"}
 HEAD, FILL = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="14213A")
 
 
@@ -148,8 +148,10 @@ def build(case, problems, audit_hash, wb=None) -> bytes:
             _text(ws.cell(i, c), x)
         cell = ws.cell(i, 4)
         if r.status == "OK":
-            refs = {n["name"]: cells[(n["kind"], n["code"], n["period"], *([n["case"]] if n["kind"] == "calc" else []))]
-                    for n in r.inputs}
+            refs = {}
+            for n in r.inputs:
+                at = cells[(n["kind"], n["code"], n["period"], *([n["case"]] if n["kind"] == "calc" else []))]
+                refs[n["name"]] = f"{refs[n['name']]},{at}" if n["name"] in refs else at  # the peers share one name
             cell.value, cell.number_format = to_excel(d.expr, refs), FORMATS[d.unit]
         else:
             _text(cell, "n.m." if r.status in {"NOT_MEANINGFUL", "DIV_BY_ZERO"} else "n/a")

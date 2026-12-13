@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { api } from "./api.js";
-import { Icon, Pill, when, words } from "./ui.jsx";
+import { Icon, Pill, spoken, when, words } from "./ui.jsx";
 
 export function OpenItems({ data, post, openAt, show, editable, busy }) {
   const open = data.conflicts.filter((c) => c.open), settled = data.conflicts.filter((c) => !c.open);
@@ -19,7 +19,7 @@ export function OpenItems({ data, post, openAt, show, editable, busy }) {
     {open.length === 0 && <p className="card muted">None. To compare sources, open a fact and choose "Record another source".</p>}
     {open.map((c) => <Conflict key={`${c.id} ${c.fact_id}`} c={c} post={post} openAt={openAt} editable={editable} busy={busy} />)}
     {settled.length > 0 && <details><summary>Settled or equal ({settled.length})</summary>
-      {settled.map((c) => <p key={c.id}><b>{c.label}{c.period !== "-" && `, ${c.period}`}</b>: {c.resolution
+      {settled.map((c) => <p key={c.id}><b>{c.label}{c.period !== "-" && `, ${spoken(c.period)}`}</b>: {c.resolution
         ? `using ${c.current.display}. Not used: ${c.resolution.not_used}. ${c.resolution.rationale} (${c.resolution.actor})`
         : `${c.other.source} gives the same value, ${c.other.display}.`}</p>)}</details>}
     {group("Must be settled before submission", items.filter((e) => e.blocks))}
@@ -38,7 +38,7 @@ function Conflict({ c, post, openAt, editable, busy }) {
     {v.document_id && <button type="button" onClick={() => openAt({ document_id: v.document_id, page: v.page })}>Show page</button>}
   </label>;
   return <form className="panel conflict" onSubmit={(e) => { e.preventDefault(); post(`/second-sources/${c.id}/resolve`, { choice, rationale, fact_id: c.fact_id }); }}>
-    <h3>{c.label}{c.period !== "-" && `, ${c.period}`} <Pill s={c.kind} /></h3>
+    <h3>{c.label}{c.period !== "-" && `, ${spoken(c.period)}`} <Pill s={c.kind} /></h3>
     <p>{c.reason} {c.kind === "MATERIAL" ? "Everything that uses this fact is blocked until you decide." : "Work can continue, but a person must confirm it."}</p>
     {c.impact.length > 0 && <p className="error">{c.impact.map(words).join("; ")}</p>}
     <div className="sides">{side("KEEP_CURRENT", "Current value", c.current)}{side("USE_OTHER", "Other source", c.other)}</div>
@@ -60,7 +60,7 @@ function NoteSection({ n, data, post, editable, busy }) {
   const box = useRef(null);
   const refs = [{ ref: "{{COMPANY}}", label: "Company name" }, { ref: "{{PERIOD@LATEST}}", label: "Latest year" },
     ...data.facts.filter((f) => f.current?.status === "VERIFIED").map((f) => ({
-      ref: `{{${f.code}${f.period === "-" ? "" : `@${f.period}`}}}`, label: `${f.label}${f.period === "-" ? "" : ` ${f.period}`}: ${f.current.display}` })),
+      ref: `{{${f.code}${f.period === "-" ? "" : `@${f.period}`}}}`, label: `${f.label}${f.period === "-" ? "" : ` ${spoken(f.period)}`}: ${f.current.display}` })),
     ...data.results.filter((r) => r.status === "OK").map((r) => {
       const at = r.case !== "-" ? r.case : r.period;
       return { ref: `{{CALC.${r.code}${at === "-" ? "" : `@${at}`}}}`, label: `${r.label}${at === "-" ? "" : ` ${words(at).replace(/^fy/, "FY")}`}: ${r.display}` };

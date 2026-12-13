@@ -20,7 +20,7 @@ from .numbers import display
 TOLERANCE = Decimal("0.001")  # amounts only; shares, prices, ratings and text must agree exactly
 _OFFICIAL = {"NSE data": 1, "Price band advertisement": 2, "Anchor letter": 3, "RHP": 4}
 _RHP_FIRST = {"RHP": 1, "NSE data": 2, "Price band advertisement": 2, "Anchor letter": 3}
-_PREFERRED = {"Issue": _OFFICIAL, "Market": _OFFICIAL, "Anchor": {"Anchor letter": 1, "NSE data": 2, "RHP": 4},
+_PREFERRED = {"Issue": _OFFICIAL, "Market": _OFFICIAL, "Peers": _RHP_FIRST, "Anchor": {"Anchor letter": 1, "NSE data": 2, "RHP": 4},
               "Rating": {"Rating rationale": 1, "RHP": 2}, "Exposure": {"Exposure summary": 1}}
 
 

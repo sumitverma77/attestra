@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Password, PolicyPack, SignIn, Templates, Users } from "./Account.jsx";
 import { api } from "./api.js";
 import Overview from "./Overview.jsx";
-import { Brand, Icon, Meter, Pill, Tile, Trends, when, words } from "./ui.jsx";
+import { Brand, Icon, Meter, Pill, Tile, Trends, spoken, when, words } from "./ui.jsx";
 import Viewer from "./Viewer.jsx";
 import { Note, OpenItems, Review, Scenario } from "./Work.jsx";
 
@@ -183,7 +183,7 @@ function Home({ list, user, open, busy, go }) {
 function Facts({ data, slot, setSlot, viewer, review, children }) {
   const [only, setOnly] = useState("All");
   const groups = {
-    All: () => true, "To verify": (f) => f.current?.status === "PROPOSED", Missing: (f) => !f.current || f.current.status === "REJECTED",
+    All: () => true, "To verify": (f) => f.current?.status === "PROPOSED", Missing: (f) => f.current ? f.current.status === "REJECTED" : !f.spare,
     Settled: (f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status),
   };
   const codes = new Set(data.facts.filter(groups[only]).map((f) => f.code));
@@ -192,20 +192,24 @@ function Facts({ data, slot, setSlot, viewer, review, children }) {
   const cell = (f) => {
     const key = `${f.code} ${f.period}`;
     return <button className={`fact ${f.current?.status ?? "MISSING"}`} aria-pressed={key === slot} onClick={() => setSlot(key)}
-      aria-label={`${f.label} ${f.period === "-" ? "" : f.period}, ${f.current?.display ?? "no value"}, ${words(f.current?.status ?? "MISSING")}`}>
+      aria-label={`${f.label} ${f.period === "-" ? "" : spoken(f.period)}, ${f.current?.display ?? "no value"}, ${words(f.current?.status ?? "MISSING")}`}>
       {f.current?.status === "NOT_APPLICABLE" ? "n/a" : f.current?.display ?? "Add"}</button>;
   };
   return <div className={viewer ? "split reading" : "split"}>
     {viewer || <section>
       <div className="chips">{Object.entries(groups).map(([name, test]) => <button key={name} aria-pressed={only === name} onClick={() => setOnly(name)}>
-        {name} {data.facts.filter(test).length}</button>)}{review && <button className="primary" onClick={review}>Check facts one by one</button>}</div>
+        {name} {data.facts.filter((f) => test(f) && !f.spare).length}</button>)}{review && <button className="primary" onClick={review}>Check facts one by one</button>}</div>
       <p className="legend"><i className="VERIFIED" />Verified <i className="PROPOSED" />Needs verification <i className="REJECTED" />Rejected <i className="MISSING" />Missing</p>
       {listed.length === 0 && <p className="card muted">None.</p>}
       {sections.map((s) => {
         const rows = Object.groupBy(listed.filter((f) => f.section === s), (f) => f.code);
-        const yearly = s === "Financials";
+        const columns = [...new Set(listed.filter((f) => f.section === s).map((f) => f.period))];
+        if (s === "Peers") return <div className="card" key={s}><table>
+          <thead><tr><th>{s}</th>{["P/E", "Diluted EPS", "Return on net worth", "Net asset value"].map((x) => <th className="num" key={x}>{x}</th>)}</tr></thead>
+          <tbody>{columns.map((p) => <tr key={p}>{data.facts.filter((f) => f.section === s && f.period === p).map((f, i) => <td className={i ? "num" : "peer"} key={f.code}>{cell(f)}</td>)}</tr>)}</tbody>
+        </table></div>;
         return <div className="card" key={s}><table>
-          <thead><tr><th>{s}</th>{yearly ? data.years.map((y) => <th className="num" key={y}>{y}</th>) : <th className="num">Value</th>}</tr></thead>
+          <thead><tr><th>{s}</th>{columns.map((x) => <th className="num" key={x}>{x === "-" ? "Value" : spoken(x)}</th>)}</tr></thead>
           <tbody>{Object.values(rows).map((fs) => <tr key={fs[0].code}><td>{fs[0].label}{!fs[0].critical && <small>Optional</small>}</td>
             {fs.map((f) => <td className="num" key={f.period}>{cell(f)}</td>)}</tr>)}</tbody>
         </table></div>;
@@ -222,7 +226,7 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
   const proposal = meta?.own.includes(f.code); // the bank's own judgement: a reason, not a source page
   const amount = f.unit === "INR";
   const passed = c?.confidence?.filter((x) => x.ok).length;
-  const yearly = f.period !== "-";
+  const yearly = f.period.startsWith("FY");
   const options = meta?.choices[f.unit];
   const [v, setV] = useState(() => ({
     ...EMPTY, scale: amount ? "" : "UNITS", ...(c && Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k] ?? EMPTY[k]]))),
@@ -256,7 +260,7 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
   const find = () => openAt({ document_id: v.document_id ?? documents[0].id, page: Number(v.document_id && v.page) || 1 }, true);
 
   return <>
-    <h2>{f.label}{yearly && `, ${f.period}`}</h2>
+    <h2>{f.label}{f.period !== "-" && `, ${spoken(f.period)}`}</h2>
     {c && <>
       <p className="big">{c.display} <Pill s={c.status} /></p>
       {c.warning && <p className="error" role="alert">{c.warning}</p>}
@@ -376,12 +380,13 @@ function Financials({ data, show }) {
       {table("Financial analysis", data.results.filter((r) => ["YEAR", "GROWTH"].includes(r.scope)), data.years, (r, h) => r.period === h)}
       {table("Valuation and holding", data.results.filter((r) => r.scope === "CASE"), ["Lower band", "Upper band"],
         (r, h) => h.toUpperCase().startsWith(r.case))}
-      {table("Anchor allocation", data.results.filter((r) => r.scope === "ONCE"), ["Value"], () => true)}
+      {table("Growth, peers and allotment", data.results.filter((r) => r.scope === "ONCE" && !r.code.startsWith("ANCHOR")), ["Value"], () => true)}
+      {table("Anchor allocation", data.results.filter((r) => r.code.startsWith("ANCHOR")), ["Value"], () => true)}
     </section>
     <aside>{picked ? <>
       <h2>{picked.label}</h2>
       <p className="big">{picked.display ?? words(picked.status)}</p>
-      {picked.detail && <p className="error">{picked.detail}</p>}
+      {picked.detail && <p className={picked.status === "OK" ? "muted" : "error"}>{picked.detail}</p>}
       <p><code>{picked.expr}</code></p>
       {picked.note && <p className="muted">{picked.note}</p>}
       <h3>Inputs</h3>
@@ -389,8 +394,8 @@ function Financials({ data, show }) {
         const from = i.kind === "fact" ? data.facts.find((f) => f.code === i.code && f.period === i.period)
           : data.results.find((r) => r.code === i.code && r.period === i.period && r.case === i.case);
         const value = i.kind === "fact" ? from.current?.display : from.display;
-        return <li key={i.name}><button onClick={() => i.kind === "fact" ? show(i.code, i.period) : setKey(id(from))}>
-          <b>{i.name}: {value ?? "no value"}</b><span>{from.label}{i.period !== "-" && `, ${i.period}`} ({i.kind === "fact" ? "open source" : "open calculation"})</span></button></li>;
+        return <li key={`${i.name} ${i.period}`}><button onClick={() => i.kind === "fact" ? show(i.code, i.period) : setKey(id(from))}>
+          <b>{i.name}: {value ?? "no value"}</b><span>{from.label}{i.period !== "-" && `, ${spoken(i.period)}`} ({i.kind === "fact" ? "open source" : "open calculation"})</span></button></li>;
       })}</ul></> : <p className="muted">Select a number to see its formula and inputs.</p>}</aside>
   </div>;
 }
@@ -420,7 +425,7 @@ function Audit({ audit, facts }) {
       <tbody>{audit.events.toReversed().map((e) => {
         const p = JSON.parse(e.payload);
         return <tr key={e.seq}><td>{e.seq}</td><td>{when(e.created_at)}</td><td>{e.actor}</td>
-          <td><span className="cap">{words(e.action)}</span><small>{[p.code && `${labels[p.code] ?? p.code}${p.period === "-" ? "" : ` ${p.period}`}`, p.raw && `${p.raw}${p.scale && p.scale !== "UNITS" ? ` ${words(p.scale)}` : ""}`,
+          <td><span className="cap">{words(e.action)}</span><small>{[p.code && `${labels[p.code] ?? p.code}${p.period === "-" ? "" : ` ${spoken(p.period)}`}`, p.raw && `${p.raw}${p.scale && p.scale !== "UNITS" ? ` ${words(p.scale)}` : ""}`,
             p.company, p.filename, p.section && words(p.section), p.item, p.body, p.reason].filter(Boolean).join(". ")}</small></td>
           <td><code title={e.hash}>{e.hash.slice(0, 12)}</code></td></tr>;
       })}</tbody></table>

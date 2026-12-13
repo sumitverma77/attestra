@@ -1,5 +1,8 @@
 export const words = (s) => s.toLowerCase().replaceAll("_", " ");
 
+/** A period as people write it: FY2026, or Peer 2. */
+export const spoken = (p) => p.replace("PEER", "Peer ");
+
 export const Pill = ({ s }) => <span className={`pill ${s}`}>{words(s)}</span>;
 
 export const when = (t) => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

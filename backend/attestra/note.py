@@ -18,7 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from . import ledger
 from .calc import BY_CODE, CASES
-from .fields import FIELDS, INTERNAL, years
+from .fields import FIELDS, INTERNAL, PEERS, when as spoken, years
 from .ledger import Base, LedgerError, new_id, now
 from .numbers import display
 
@@ -73,7 +73,10 @@ def _locate(code, when, latest_fy):
     if code in FIELDS:
         if FIELDS[code].yearly and when in periods:
             return "fact", code, periods[when]
-        if not FIELDS[code].yearly and not when:
+        if FIELDS[code].peer:
+            if when in PEERS:
+                return "fact", code, when
+        elif not FIELDS[code].yearly and not when:
             return "fact", code, "-"
     d = BY_CODE.get(code[5:]) if code.startswith("CALC.") else None
     if d and d.scope in {"YEAR", "GROWTH"} and when in periods:
@@ -143,7 +146,21 @@ def tables(case, section) -> list[dict]:
             cells.append({"text": "n/a", "tag": "", "mark": "", "cite": ""}
                          if where[0] == "calc" and where[1:] not in case.results else resolve(case, where))
         groups.setdefault(heads, []).append({"label": (d or f).label, "cells": cells})
-    return [{"heads": list(h), "rows": rows} for h, rows in groups.items()]
+    out = [{"heads": list(h), "rows": rows} for h, rows in groups.items()]
+    return out + ([peers] if section.get("peers") and (peers := _peer_table(case)) else [])
+
+
+def _peer_table(case) -> dict | None:
+    """The company next to its listed peers."""
+    named = [p for p in PEERS if (v := case.values.get(("PEER.NAME", p))) and v.ok]
+    if not named:
+        return None
+    own = (("calc", "EPS_POST", "-", "UPPER"), ("calc", "PE_POST", "-", "UPPER"),
+           ("calc", "ROE_AVG", years(case.a.latest_fy)[0], "-"), ("calc", "BOOK_PER_SHARE", "-", "-"))
+    rows = [{"label": f"{case.a.company}, at the upper price", "cells": [resolve(case, x) for x in own]}]
+    rows += [{"label": case.values[("PEER.NAME", p)].text,
+              "cells": [resolve(case, ("fact", c, p)) for c in ("PEER.EPS", "PEER.PE", "PEER.RONW", "PEER.NAV")]} for p in named]
+    return {"heads": ["EPS", "P/E", "Return on net worth", "Net asset value per share"], "rows": rows}
 
 
 def save(s, case, actor, section_id, body, origin="HUMAN", base_version=0) -> NoteVersion:
@@ -311,7 +328,7 @@ def fact_sheet(case) -> str:
         f = FIELDS[code]
         if v.ok and f.section not in INTERNAL:
             ref = code if period == "-" else f"{code}@{period}"
-            add(ref, f"{f.label}{'' if period == '-' else ' ' + period}", ("fact", code, period))
+            add(ref, f"{f.label} {spoken(period)}".strip(), ("fact", code, period))
     for (code, period, price), r in case.results.items():
         if r.status == "OK" and code not in OWN_POSITION:
             when = price if price != "-" else period

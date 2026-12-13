@@ -11,20 +11,20 @@ import anthropic
 from pydantic import BaseModel
 
 from . import ledger, note
-from .fields import FIELDS, INTERNAL, years
+from .fields import FIELDS, INTERNAL, periods
 from .ledger import LedgerError
 from .suggest import Found
 
 DEFAULT_MODEL = "claude-opus-5-5"
 PAGES_PER_GROUP = 8
 GROUPS = {  # sections to look for, and the phrases that mark their pages
-    ("Financials",): ["restated consolidated", "statement of profit and loss", "revenue from operations",
+    ("Financials", "Since the last full year"): ["restated consolidated", "statement of profit and loss", "revenue from operations",
                       "profit before tax", "profit for the year", "finance costs", "total equity", "borrowings",
                       "cash and cash equivalents", "depreciation"],
     ("Issue",): ["price band", "bid lot", "lot size", "fresh issue", "offer for sale", "lead manager", "opens on",
                  "closes on", "objects of the", "prior to the", "promoter group", "floor price", "cap price"],
     ("Company",): ["our business", "business overview", "our promoters", "risk factors", "we depend", "we are engaged"],
-    ("Anchor", "Market"): ["anchor investor", "anchor", "mutual fund", "subscription", "peer", "industry average"],
+    ("Anchor", "Market", "Peers"): ["anchor investor", "anchor", "mutual fund", "subscription", "peer", "industry average"],
     ("Rating",): ["rating", "outlook", "crisil", "icra", "care", "india ratings", "acuite", "stable"],
 }
 
@@ -79,7 +79,9 @@ For each field you can find, return its code, period and page, and:
 Rules:
 - Return only what the page states. Leave out a field you cannot find or are unsure about.
 - Never compute, convert or add up numbers.
-- Use restated consolidated figures for full financial years. Do not use standalone figures, part-years or percentages.
+- Use restated consolidated figures for full financial years. Do not use standalone figures or part-years, except that \
+INTERIM fields are for the months after the last full year.
+- PEER1 to PEER6 are the listed peers in the order of the comparison table. Leave out the issuer itself.
 - Take the number under the column for the period asked.
 - Return each code and period at most once, from the clearest table."""
 
@@ -117,7 +119,7 @@ def gather(s, a, doc) -> list[str]:
         wanted = []
         for f in FIELDS.values():
             if f.section in sections and f.section not in INTERNAL:
-                for p in years(a.latest_fy) if f.yearly else ["-"]:
+                for p in periods(f, a.latest_fy):
                     wanted.append(f"{f.code} | {p} | {'NUMBER' if f.numeric else 'TEXT'} | {f.label}")
         body = "\n\n".join(f"PAGE {n}\n{_lines(texts[n])}" for n in chosen)
         requests.append("FIELDS (code | period | kind | meaning)\n" + "\n".join(wanted) + "\n\nPAGES\n" + body)

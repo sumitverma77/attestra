@@ -166,3 +166,4 @@ td form { margin: 0; } .middle td { vertical-align: middle; }
   .trends, .sides { grid-template-columns: minmax(0, 1fr); } .pitch { padding: 2rem 1.5rem; } .pitch h1 { font-size: 2rem; margin-top: .5rem; } .pitch ul { display: none; }
 }
 @media (max-width: 480px) { .tiles { grid-template-columns: 1fr; } }
+.peer .fact { text-align: left; } .peer ~ .num .fact { white-space: nowrap; }
