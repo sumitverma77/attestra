@@ -8,7 +8,7 @@ import ast
 from dataclasses import dataclass, field
 from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Context, Decimal, localcontext
 
-from .fields import PROPOSAL, describe, years
+from .fields import PROPOSAL, SUBSCRIPTION, describe, years
 
 CONTEXT = Context(prec=34, rounding=ROUND_HALF_EVEN)
 CASES = ["LOWER", "UPPER"]
@@ -60,6 +60,10 @@ DEFS = [
         {"now": "FIN.REV_OPS@t", "prior": "FIN.REV_OPS@t-1"}, ("prior",)),
     Def("PAT_GROWTH", "PAT growth", "FRACTION", "GROWTH", "now / prior - 1",
         {"now": "FIN.PAT@t", "prior": "FIN.PAT@t-1"}, ("prior",)),
+    Def("REV_CAGR", "Revenue CAGR, two years", "FRACTION", "ONCE", "sqrt(now / first) - 1",
+        {"now": "FIN.REV_OPS@latest", "first": "FIN.REV_OPS@earliest"}, ("now", "first")),
+    Def("PAT_CAGR", "PAT CAGR, two years", "FRACTION", "ONCE", "sqrt(now / first) - 1",
+        {"now": "FIN.PAT@latest", "first": "FIN.PAT@earliest"}, ("now", "first")),
     Def("EBITDA", "EBITDA", "INR", "YEAR", "pbt + fin_cost + da - other_income",
         {"pbt": "FIN.PBT@t", "fin_cost": "FIN.FIN_COST@t", "da": "FIN.DA@t", "other_income": "FIN.OTHER_INCOME@t"},
         note="Excludes other income"),
@@ -71,6 +75,9 @@ DEFS = [
         {"borrowings": "FIN.BORROWINGS@t", "equity": "FIN.TOTAL_EQUITY@t"}, ("equity",)),
     Def("ROE", "Return on equity", "FRACTION", "YEAR", "pat / equity",
         {"pat": "FIN.PAT@t", "equity": "FIN.TOTAL_EQUITY@t"}, ("equity",), "On closing equity"),
+    Def("ROE_AVG", "Return on average equity", "FRACTION", "GROWTH", "pat / ((equity + prior) / 2)",
+        {"pat": "FIN.PAT@t", "equity": "FIN.TOTAL_EQUITY@t", "prior": "FIN.TOTAL_EQUITY@t-1"}, ("equity + prior",),
+        "On the average of opening and closing equity"),
     Def("ROCE", "Return on capital employed", "FRACTION", "YEAR", "(pbt + fin_cost) / (equity + borrowings)",
         {"pbt": "FIN.PBT@t", "fin_cost": "FIN.FIN_COST@t", "equity": "FIN.TOTAL_EQUITY@t",
          "borrowings": "FIN.BORROWINGS@t"}, ("equity + borrowings",), "Cash is not deducted"),
@@ -78,10 +85,20 @@ DEFS = [
         {"fresh": "ISSUE.FRESH_AMOUNT", "price": _PRICE}, ("price",), "Rounded down; confirm against the RHP"),
     Def("POST_ISSUE_SHARES", "Post-issue shares", "SHARES", "CASE", "pre + fresh",
         {"pre": "CAP.PRE_ISSUE_SHARES", "fresh": "CALC.FRESH_SHARES"}),
+    Def("ISSUE_SIZE", "Total issue size", "INR", "CASE", "(fresh + sale) * price",
+        {"fresh": "CALC.FRESH_SHARES", "sale": "ISSUE.OFS_SHARES", "price": _PRICE}, (), "Before any employee discount"),
     Def("POST_ISSUE_MCAP", "Post-issue market cap", "INR", "CASE", "shares * price",
         {"shares": "CALC.POST_ISSUE_SHARES", "price": _PRICE}),
+    Def("EPS_POST", "Earnings per share", "INR_PER_SHARE", "CASE", "pat / shares",
+        {"pat": "FIN.PAT@latest", "shares": "CALC.POST_ISSUE_SHARES"}, ("shares",), "Latest full year, on post-issue shares"),
+    Def("BOOK_PER_SHARE", "Book value per share", "INR_PER_SHARE", "ONCE", "equity / shares",
+        {"equity": "FIN.TOTAL_EQUITY@latest", "shares": "CAP.PRE_ISSUE_SHARES"}, ("shares",), "Before the issue"),
     Def("PE_POST", "P/E", "X", "CASE", "mcap / pat",
         {"mcap": "CALC.POST_ISSUE_MCAP", "pat": "FIN.PAT@latest"}, ("pat",), "Post-issue, latest full year"),
+    Def("PE_PREMIUM", "P/E premium or discount to peers", "FRACTION", "CASE", "pe / peer - 1",
+        {"pe": "CALC.PE_POST", "peer": "MARKET.PEER_PE"}, ("peer",)),
+    Def("LISTING_PREMIUM", "Indicated listing premium", "FRACTION", "CASE", "premium / price",
+        {"premium": "MARKET.GMP", "price": _PRICE}, ("price",), "From the grey market: unofficial and volatile"),
     Def("EV", "Enterprise value", "INR", "CASE", "mcap + borrowings - cash",
         {"mcap": "CALC.POST_ISSUE_MCAP", "borrowings": "FIN.BORROWINGS@latest", "cash": "FIN.CASH@latest"},
         note="Fresh issue proceeds are not added to cash"),
@@ -92,12 +109,19 @@ DEFS = [
     Def("P_B_POST", "Price / book", "X", "CASE", "mcap / (equity + fresh)",
         {"mcap": "CALC.POST_ISSUE_MCAP", "equity": "FIN.TOTAL_EQUITY@latest", "fresh": "ISSUE.FRESH_AMOUNT"},
         ("equity + fresh",), "Book value includes the fresh issue amount"),
-    Def("FREE_FLOAT", "Post-issue free float", "FRACTION", "CASE", "1 - promoter / shares",
-        {"promoter": "CAP.PROMOTER_POST_SHARES", "shares": "CALC.POST_ISSUE_SHARES"}, ("shares",),
-        "All holders outside the promoter group"),
+    Def("FREE_FLOAT", "Post-issue free float", "FRACTION", "CASE", "(shares - promoter - locked) / shares",
+        {"promoter": "CAP.PROMOTER_POST_SHARES", "locked": "CAP.LOCKED_IN_SHARES", "shares": "CALC.POST_ISSUE_SHARES"}, ("shares",),
+        "Without the promoter group and locked-in shares"),
     Def("PROPOSED_SHARES", "Shares for the proposed amount", "SHARES", "CASE", "floor(amount / (price * lot)) * lot",
         {"amount": PROPOSAL, "price": _PRICE, "lot": "ISSUE.LOT_SIZE"}, ("price", "lot"), "Whole lots, full allotment"),
-    Def("BANK_HOLDING", "Bank holding after the issue", "FRACTION", "CASE", "(existing + proposed) / shares",
+    Def("EXPECTED_ALLOTMENT", "Expected allotment", "INR", "ONCE", "amount / times",
+        {"amount": PROPOSAL, "times": SUBSCRIPTION}, ("times",), "Assumes allotment in proportion to the subscription"),
+    Def("ALLOTTED_SHARES", "Shares expected to be allotted", "SHARES", "CASE", "floor(allotment / (price * lot)) * lot",
+        {"allotment": "CALC.EXPECTED_ALLOTMENT", "price": _PRICE, "lot": "ISSUE.LOT_SIZE"}, ("price", "lot"), "Whole lots"),
+    Def("BANK_HOLDING", "Bank holding after the issue", "FRACTION", "CASE", "(existing + allotted) / shares",
+        {"existing": "BANK.EXISTING_SHARES", "allotted": "CALC.ALLOTTED_SHARES", "shares": "CALC.POST_ISSUE_SHARES"},
+        ("shares",), "On the expected allotment"),
+    Def("FULL_HOLDING", "Bank holding if fully allotted", "FRACTION", "CASE", "(existing + proposed) / shares",
         {"existing": "BANK.EXISTING_SHARES", "proposed": "CALC.PROPOSED_SHARES", "shares": "CALC.POST_ISSUE_SHARES"},
         ("shares",)),
     Def("ANCHOR_AMOUNT", "Anchor allocation amount", "INR", "ONCE", "shares * price",
@@ -106,6 +130,13 @@ DEFS = [
         {"top": "ANCHOR.TOP_SHARES", "total": "ANCHOR.SHARES"}, ("total",), "Of the anchor allocation"),
     Def("ANCHOR_MF", "Mutual funds' share", "FRACTION", "ONCE", "funds / total",
         {"funds": "ANCHOR.MF_SHARES", "total": "ANCHOR.SHARES"}, ("total",), "Of the anchor allocation"),
+    Def("ANCHOR_TOP5", "Five largest anchor investors", "FRACTION", "ONCE", "top / total",
+        {"top": "ANCHOR.TOP5_SHARES", "total": "ANCHOR.SHARES"}, ("total",), "Of the anchor allocation"),
+    Def("ANCHOR_TOP10", "Ten largest anchor investors", "FRACTION", "ONCE", "top / total",
+        {"top": "ANCHOR.TOP10_SHARES", "total": "ANCHOR.SHARES"}, ("total",), "Of the anchor allocation"),
+    Def("ANCHOR_DOMESTIC", "Domestic institutions' share", "FRACTION", "ONCE", "(funds + insurers) / total",
+        {"funds": "ANCHOR.MF_SHARES", "insurers": "ANCHOR.INSURANCE_SHARES", "total": "ANCHOR.SHARES"}, ("total",),
+        "Mutual funds and domestic insurers"),
 ]
 BY_CODE = {d.code: d for d in DEFS}
 
@@ -126,6 +157,8 @@ def _evaluate(node, names):
             case ast.Div(): return a / b
     if isinstance(node, ast.Call) and node.func.id == "floor":
         return _evaluate(node.args[0], names).to_integral_value(ROUND_FLOOR)
+    if isinstance(node, ast.Call) and node.func.id == "sqrt":
+        return _evaluate(node.args[0], names).sqrt()
     raise ValueError(f"Unsupported expression: {ast.dump(node)}")
 
 
@@ -138,7 +171,8 @@ def to_excel(expr: str, cells: dict[str, str]) -> str:
         if isinstance(node, ast.BinOp):
             op = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}[type(node.op)]
             return f"({walk(node.left)}{op}{walk(node.right)})"
-        return f"ROUNDDOWN({walk(node.args[0])},0)"
+        inner = walk(node.args[0])
+        return f"SQRT({inner})" if node.func.id == "sqrt" else f"ROUNDDOWN({inner},0)"
     return "=" + walk(ast.parse(expr, mode="eval").body)
 
 
@@ -148,10 +182,11 @@ def _locate(ref: str, t: int, case: str, periods: list[str]):
         return "fact", f"PRICE.{case}", "-"
     code, _, when = ref.partition("@")
     period = {"": "-", "t": periods[t] if t < 3 else None, "t-1": periods[t + 1] if t < 2 else None,
-              "latest": periods[0]}[when]
+              "latest": periods[0], "earliest": periods[2]}[when]
     if code.startswith("CALC."):
         code = code[5:]
-        return ("calc", code, "-", case) if BY_CODE[code].scope == "CASE" else ("calc", code, period, "-")
+        scope = BY_CODE[code].scope
+        return ("calc", code, "-", case if scope == "CASE" else "-") if scope in {"CASE", "ONCE"} else ("calc", code, period, "-")
     return "fact", code, period
 
 

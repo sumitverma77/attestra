@@ -11,7 +11,6 @@ const TABS = [
   ["Analysis", [["Financials", "chart"], ["Policy checks", "shield"], ["Open items", "alert"], ["Scenario", "sliders"]]],
   ["Output", [["IC Note", "note"], ["Review", "send"], ["Audit trail", "clock"]]],
 ];
-const PROPOSAL = "PROP.APPLICATION_AMOUNT";
 
 export default function App() {
   const [me, setMe] = useState(null); // { needs_setup, user }
@@ -220,11 +219,11 @@ const EMPTY = { raw: "", scale: "", source: "", page: "", row_label: "", column_
 
 function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, busy }) {
   const c = f.current;
-  const proposal = f.code === PROPOSAL;
+  const proposal = meta?.own.includes(f.code); // the bank's own judgement: a reason, not a source page
   const amount = f.unit === "INR";
   const passed = c?.confidence?.filter((x) => x.ok).length;
   const yearly = f.period !== "-";
-  const options = { RATING: meta?.ratings, OUTLOOK: meta?.outlooks }[f.unit];
+  const options = meta?.choices[f.unit];
   const [v, setV] = useState(() => ({
     ...EMPTY, scale: amount ? "" : "UNITS", ...(c && Object.fromEntries(Object.keys(EMPTY).map((k) => [k, c[k] ?? EMPTY[k]]))),
     ...c?.evidence, reason: "",
@@ -310,6 +309,7 @@ function Editor({ f, meta, editable, verifyNext, documents, pick, openAt, post, 
       <summary>Does not apply</summary>
       <form onSubmit={(e) => { e.preventDefault(); post("/facts/not-applicable", { code: f.code, period: f.period, base_version: c?.version_no ?? 0, reason: why }); }}>
         <label>Why this does not apply<input value={why} onChange={(e) => setWhy(e.target.value)} required maxLength="2000" /></label>
+        {f.code === "CAP.LOCKED_IN_SHARES" && <p className="muted">Use this when no holder outside the promoter group is locked in. It is then counted as zero, and the checker confirms it.</p>}
         {f.code === "ISSUE.FRESH_AMOUNT" && <p className="muted">Use this when the whole issue is an offer for sale. It is then counted as zero, and the checker confirms it.</p>}
         <button disabled={busy}>Mark as not applicable</button>
       </form>

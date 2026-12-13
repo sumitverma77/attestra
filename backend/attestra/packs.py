@@ -8,11 +8,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from .fields import RATING_SCALE
 from .ledger import Base, LedgerError, new_id, now
-from .policy import PACK
+from .policy import FRACTIONS, PACK, YEARS
 
 BUILT_IN = "built-in"
-NEEDS_AMOUNT = ("R2", "R4", "R5", "R6", "R7", "L1", "L2", "L3")
-FRACTIONS = ("R4", "R5", "R7")
+AMOUNTS = ("R2", "R6")  # in rupees
 
 
 class PackVersion(Base):
@@ -43,7 +42,32 @@ def by_id(s, pack_id: str) -> dict:
 def current(s) -> dict:
     row = s.scalars(select(PackVersion).where(PackVersion.approver.is_not(None))
                     .order_by(PackVersion.number.desc()).limit(1)).first()
-    return _load(row) if row else built_in()
+    return _updated(_load(row)) if row else built_in()
+
+
+def _updated(pack: dict) -> dict:
+    """A version written for an older set of rules must be rewritten before it can be used again."""
+    old = pack["rules"]
+    if set(old) == set(PACK["rules"]):
+        return pack
+    keep = lambda k: {x: v for x, v in old.get(k, {}).items() if x != "threshold" or not k.startswith("L")}
+    return pack | {"rules": {k: r | keep(k) for k, r in PACK["rules"].items()}, "confirmed": False,
+                   "outdated": f"Policy {pack['version']} was written for an older set of rules. Compliance must write and approve a new version"}
+
+
+def _number(rule_id, text, name) -> str:
+    try:
+        value = Decimal(str(text))
+        valid = value.is_finite() and value > 0
+    except InvalidOperation:
+        valid = False
+    if not valid:
+        raise LedgerError(f"{rule_id} needs {name} above zero.")
+    if rule_id in FRACTIONS and value >= 1:
+        raise LedgerError(f"{rule_id} needs {name} below 100%.")
+    if rule_id in YEARS and (value != int(value) or rule_id == "R3" and value > 3):
+        raise LedgerError(f"{rule_id} needs {name} in whole years" + (", at most 3." if rule_id == "R3" else "."))
+    return format(value, "f")
 
 
 def history(s) -> list[dict]:
@@ -59,7 +83,7 @@ def propose(s, actor, rules: dict[str, dict], reason: str) -> PackVersion:
         raise LedgerError("Every rule must be included.")
     clean = {}
     for rule_id, r in rules.items():
-        title, clause, threshold = (r.get(k) for k in ("title", "clause", "threshold"))
+        title, clause = r.get("title"), r.get("clause")
         if not (title or "").strip() or not (clause or "").strip():
             raise LedgerError(f"{rule_id} needs a title and a policy clause.")
         clean[rule_id] = {"title": title.strip()[:200], "clause": clause.strip()[:200]}
@@ -67,16 +91,17 @@ def propose(s, actor, rules: dict[str, dict], reason: str) -> PackVersion:
             if r.get("grade") not in RATING_SCALE:
                 raise LedgerError("R1 needs a rating from the scale.")
             clean[rule_id]["grade"] = r["grade"]
-        if rule_id in NEEDS_AMOUNT:
-            try:
-                value = Decimal(str(threshold))
-                valid = value.is_finite() and value > 0 and (rule_id not in FRACTIONS or value < 1)
-            except InvalidOperation:
-                valid = False
-            if not valid:
-                raise LedgerError(f"{rule_id} needs a threshold above zero"
-                                  + (" and below 100%." if rule_id in FRACTIONS else "."))
-            clean[rule_id]["threshold"] = format(value, "f")
+        numeric = rule_id in (*AMOUNTS, *FRACTIONS, *YEARS)
+        if numeric:
+            clean[rule_id]["threshold"] = _number(rule_id, r.get("threshold"), "a threshold")
+        if rule_id == "R3" and r.get("tech"):
+            clean[rule_id]["tech"] = _number(rule_id, r["tech"], "the years for tech-led companies")
+        own = str(r.get("sme") or "").strip().upper()
+        if own not in {"SAME", "NO"}:
+            if not own or not numeric:
+                raise LedgerError(f"{rule_id}: say how it treats SME issues, as 'same' or 'no'" + (" or a number." if numeric else "."))
+            own = _number(rule_id, own, "an SME value")
+        clean[rule_id]["sme"] = own
     last = s.scalar(select(PackVersion.number).order_by(PackVersion.number.desc()).limit(1)) or 0
     row = PackVersion(number=last + 1, reason=reason.strip(), author=actor, created_at=now(),
                       body=json.dumps({"name": PACK["name"], "rules": clean, "source": reason.strip()},

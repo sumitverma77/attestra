@@ -23,6 +23,7 @@ from .ledger import Base, LedgerError, new_id, now
 from .numbers import display
 
 TEMPLATE = json.loads((Path(__file__).parent / "note_template.json").read_text(encoding="utf-8"))
+OWN_POSITION = {"PROPOSED_SHARES", "BANK_HOLDING", "FULL_HOLDING", "EXPECTED_ALLOTMENT", "ALLOTTED_SHARES"}  # never sent to the AI
 SECTIONS = {t["id"]: t for t in TEMPLATE}
 REFERENCE = re.compile(r"\{\{\s*([A-Z0-9_.]+)(?:@([A-Z0-9]+))?\s*\}\}")
 _WORDS = re.compile(
@@ -222,6 +223,14 @@ def write_tables(case, section, new_grid):
         yield
 
 
+def _result(c) -> str:
+    """What was found, the room left under a limit, and the reason whenever a check is not a plain pass."""
+    if not c.actual:
+        return c.trace
+    out = c.actual + (f". Headroom {c.headroom}" if c.status == "PASS" and c.used is not None else "")
+    return out if c.status in {"PASS", "NOT_APPLICABLE"} else f"{out}. {c.trace}"
+
+
 def write_checks(case, new_grid, new_paragraph):
     grid = new_grid(5)
     for cell, head in zip(grid.rows[0].cells, ("Rule", "Requirement", "Clause", "Result", "Status")):
@@ -229,7 +238,7 @@ def write_checks(case, new_grid, new_paragraph):
     for c in case.checks:
         tag = f"policy:{case.pack['id']}#{c.rule_id}"
         values = (c.rule_id, c.threshold, case.pack["rules"][c.rule_id]["clause"] or "Not confirmed",
-                  c.actual or c.trace, c.status.replace("_", " "))
+                  _result(c), c.status.replace("_", " "))
         for cell, text in zip(grid.add_row().cells, values):
             _write(cell.paragraphs[0], text, tag)
     if case.head["withheld"]:
@@ -304,7 +313,7 @@ def fact_sheet(case) -> str:
             ref = code if period == "-" else f"{code}@{period}"
             add(ref, f"{f.label}{'' if period == '-' else ' ' + period}", ("fact", code, period))
     for (code, period, price), r in case.results.items():
-        if r.status == "OK" and code not in {"PROPOSED_SHARES", "BANK_HOLDING"}:
+        if r.status == "OK" and code not in OWN_POSITION:
             when = price if price != "-" else period
             label = BY_CODE[code].label + {"LOWER": " at the lower band", "UPPER": " at the upper band"}.get(
                 price, "" if period == "-" else " " + period)

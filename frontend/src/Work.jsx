@@ -110,9 +110,9 @@ export function Scenario({ base, data, run, busy }) {
         <p className="big">Allotment {r.allotted}{r.shares && `, ${r.shares} shares`}</p>
         <table className="checks"><thead><tr><th>Rule</th><th>Requirement</th><th>Status</th><th>Result</th><th>Headroom</th></tr></thead>
           <tbody>{r.checks.map((c) => <tr key={c.rule_id}><td>{c.rule_id}</td><td>{c.title}</td><td><Pill s={c.status} /></td>
-            <td>{c.actual}{c.status === "BLOCKED" && <small>{c.trace}</small>}</td><td>{c.headroom || "n/a"}</td></tr>)}</tbody></table>
+            <td>{c.actual}{["BLOCKED", "CONDITIONAL"].includes(c.status) && <small>{c.trace}</small>}</td><td>{c.headroom || "n/a"}</td></tr>)}</tbody></table>
         {r.limits.length > 0 && <><h3>Where limits are reached under these assumptions</h3>
-          <ul>{r.limits.map((l) => <li key={l.rule_id}>{l.rule_id} {l.title}: at an allotment of {l.reached_at}</li>)}</ul></>}
+          <ul>{r.limits.map((l) => <li key={l.rule_id}>{l.rule_id} {l.title}: {l.reached_at} {l.basis}</li>)}</ul></>}
         <h3>Assumptions</h3><ul>{r.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></>}
     </section>
     <form onSubmit={go} onChange={() => setR(null)}>

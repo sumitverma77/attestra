@@ -1,18 +1,24 @@
 {
   "name": "AU-EQ-IPO",
-  "version": "draft-0",
+  "version": "draft-1",
   "confirmed": false,
-  "source": "Thresholds from the hackathon problem statement. Clauses and limit amounts await the Investment Policy extract.",
+  "source": "Thresholds from the hackathon problem statement. Clauses, limits and the SME rules come from the bank's Investment Policy, which is entered in the app and never kept in this repository.",
   "rules": {
-    "R1": {"title": "Credit rating BBB- stable or better", "clause": null, "grade": "BBB-"},
-    "R2": {"title": "Post-issue market cap at least ₹2,000 crore", "clause": null, "threshold": "20000000000"},
-    "R3": {"title": "Profitable in each of the preceding three years", "clause": null},
-    "R4": {"title": "Post-issue free float at least 10%", "clause": null, "threshold": "0.10"},
-    "R5": {"title": "Bank holding below 1%", "clause": null, "threshold": "0.01"},
-    "R6": {"title": "Industry / group allotment within ₹50 crore", "clause": null, "threshold": "500000000"},
-    "R7": {"title": "Stop-loss 5% below acquisition price", "clause": null, "threshold": "0.05"},
-    "L1": {"title": "Issuer limit", "clause": null, "threshold": null},
-    "L2": {"title": "Annual equity investment limit", "clause": null, "threshold": null},
-    "L3": {"title": "Overall capital market exposure limit", "clause": null, "threshold": null}
+    "R1": {"title": "Credit rating BBB- stable or better", "clause": null, "grade": "BBB-", "sme": null},
+    "R2": {"title": "Post-issue market cap at least ₹2,000 crore", "clause": null, "threshold": "20000000000", "sme": null},
+    "R3": {"title": "Profitable in each recent year", "clause": null, "threshold": "3", "tech": null, "sme": null},
+    "R4": {"title": "Post-issue free float at least 10%, without promoters and locked-in shares", "clause": null, "threshold": "0.10", "sme": null},
+    "R5": {"title": "Bank holding after allotment below the limit", "clause": null, "threshold": "0.01", "sme": null},
+    "R6": {"title": "Industry / group allotment within ₹50 crore", "clause": null, "threshold": "500000000", "sme": null},
+    "R7": {"title": "Stop-loss 5% below acquisition price", "clause": null, "threshold": "0.05", "sme": null},
+    "R8": {"title": "Good track record", "clause": null, "sme": null, "threshold": null},
+    "R9": {"title": "No material legal cases", "clause": null, "sme": null},
+    "R10": {"title": "No default on obligations", "clause": null, "sme": null, "threshold": null},
+    "R11": {"title": "Listing on a registered Indian exchange", "clause": null, "sme": null},
+    "R12": {"title": "No conflict of interest with the bank", "clause": null, "sme": null},
+    "L1": {"title": "Single IPO limit", "clause": null, "threshold": null, "sme": null},
+    "L2": {"title": "Total IPO investments limit", "clause": null, "threshold": null, "sme": null},
+    "L3": {"title": "Total equity investments limit", "clause": null, "threshold": null, "sme": null},
+    "L4": {"title": "Capital market exposure limit, all forms", "clause": null, "threshold": null, "sme": null}
   }
 }

@@ -3,14 +3,14 @@ import { Icon, Meter, Pill, Tile, Trends } from "./ui.jsx";
 const RATIOS = [["REV_GROWTH", "Revenue growth"], ["EBITDA_MARGIN", "EBITDA margin"], ["PAT_MARGIN", "PAT margin"], ["ROE", "Return on equity"],
   ["DEBT_EQUITY", "Debt / equity"], ["POST_ISSUE_MCAP", "Post-issue market cap"], ["PE_POST", "P/E"], ["EV_EBITDA", "EV / EBITDA"],
   ["FREE_FLOAT", "Free float"], ["ANCHOR_TOP", "Largest anchor's share"]];
-const PROPOSAL = "PROP.APPLICATION_AMOUNT";
+const PROPOSAL = ["PROP.APPLICATION_AMOUNT", "PROP.EXPECTED_SUBSCRIPTION"];
 const settled = (f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status);
 
 /** Each step: who does it, whether it is finished, what is left, and where to do it. */
 function plan(data) {
-  const missing = data.facts.filter((f) => f.critical && f.code !== PROPOSAL && (!f.current || f.current.status === "REJECTED")).length;
-  const unverified = data.facts.filter((f) => f.current?.status === "PROPOSED" && f.code !== PROPOSAL).length;
-  const amount = data.facts.find((f) => f.code === PROPOSAL);
+  const missing = data.facts.filter((f) => f.critical && !PROPOSAL.includes(f.code) && (!f.current || f.current.status === "REJECTED")).length;
+  const unverified = data.facts.filter((f) => f.current?.status === "PROPOSED" && !PROPOSAL.includes(f.code)).length;
+  const amount = data.facts.filter((f) => PROPOSAL.includes(f.code));
   const conflicts = data.conflicts.filter((c) => c.open).length;
   const note = data.note.filter((n) => n.typed_numbers.length > 0 || (n.required && !n.body));
   const comments = data.review.comments.filter((c) => !c.resolved_by).length;
@@ -21,7 +21,7 @@ function plan(data) {
     ["Fill in the facts", "maker", missing === 0, `${missing} required facts missing. Use Find facts in tables, then add the rest by hand`, "Documents"],
     ["Verify each fact against its page", "maker", unverified === 0 && missing === 0, unverified ? `${unverified} waiting to be checked` : "Waiting for facts", "Facts"],
     ["Settle sources that differ", "maker", conflicts === 0, `${conflicts} to decide`, "Open items"],
-    ["Propose an application amount", "maker", settled(amount), amount.current ? "Entered, not verified yet" : "Not entered yet", "Facts"],
+    ["Propose an amount and expected subscription", "maker", amount.every(settled), amount.every((f) => f.current) ? "Entered, not verified yet" : "Not entered yet", "Facts"],
     ["Write the IC Note text", "maker", note.length === 0, `Needs work: ${note.map((n) => n.title).join(", ")}`, "IC Note"],
     ["Approve the bank's policy rules", "compliance", data.policy.confirmed, "Two compliance officers do this under Policy rules", "Policy rules"],
     ...(comments || other ? [["Clear comments and warnings", "maker", false, `${comments + other} open`, comments ? "Review" : "Open items"]] : []),
@@ -53,7 +53,7 @@ export default function Overview({ data, user, go }) {
   const focus = mine ?? next;
   const ratio = (code) => data.results.find((r) => r.code === code && ["UPPER", "-"].includes(r.case) && ["-", data.years[0]].includes(r.period));
   const ready = data.facts.filter(settled).length;
-  const cited = data.facts.filter((f) => f.current && f.code !== PROPOSAL && f.current.status !== "NOT_APPLICABLE");
+  const cited = data.facts.filter((f) => f.current && !PROPOSAL.includes(f.code) && f.current.status !== "NOT_APPLICABLE");
   const linked = cited.filter((f) => f.current.evidence?.box).length;
   const by = (s) => data.checks.filter((c) => c.status === s).length;
   const testable = data.checks.length - by("NOT_APPLICABLE");

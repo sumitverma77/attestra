@@ -3,13 +3,12 @@ from decimal import Decimal
 
 from . import calc, policy
 from .calc import Value
-from .fields import PROPOSAL
+from .fields import PROPOSAL, SUBSCRIPTION
 from .ledger import LedgerError
 from .numbers import display, normalise, parse_number
 
 LABEL = "HYPOTHETICAL SCENARIO – NOT A RECOMMENDATION"
-_EXPOSURES = {"R6": ("CME.INDUSTRY_EXPOSURE", "CME.GROUP_EXPOSURE"), "L1": ("CME.ISSUER_EXPOSURE",),
-              "L2": ("CME.ANNUAL_UTILISED",), "L3": ("CME.TOTAL_EXPOSURE",)}
+_EXPOSURES = {"R6": policy.CONCENTRATION} | {k: (code,) for k, (code, _) in policy.LIMITS.items()}
 
 
 def run(case, amount_crore: str, price: str, subscription: str) -> dict:
@@ -22,23 +21,28 @@ def run(case, amount_crore: str, price: str, subscription: str) -> dict:
                           f"{display(high.number, 'INR_PER_SHARE')}.")
     if amount <= 0 or times <= 0:
         raise LedgerError("The amount and subscription must be above zero.")
-    allotted = amount * min(Decimal(1), 1 / times)
+    times = max(times, Decimal(1))
+    allotted = amount / times
     values = dict(case.values) | {(f"PRICE.{c}", "-"): Value(at) for c in calc.CASES}
-    values[(PROPOSAL, "-")] = Value(allotted)
+    values[(PROPOSAL, "-")], values[(SUBSCRIPTION, "-")] = Value(amount), Value(times)
     results = calc.compute(values, case.a.latest_fy)
     checks = [c for c in policy.evaluate(values, results, case.a.latest_fy, case.pack) if c.rule_id != "R7"]
-    shares = results[("PROPOSED_SHARES", "-", "UPPER")]
-    limits = []
+    shares = results[("ALLOTTED_SHARES", "-", "UPPER")]
+    limits, sme = [], policy.segment(values) == "SME"
     for rule_id, codes in _EXPOSURES.items():
-        limit = case.pack["rules"][rule_id].get("threshold")
+        rule = case.pack["rules"].get(rule_id)
+        if not rule or sme and rule.get("sme") == "NO":
+            continue
+        limit = policy.threshold(rule, sme) if rule_id == "R6" else policy.limit_of(rule_id, values, rule, sme)
         used = [case.values.get((c, "-"), policy.MISSING) for c in codes]
         if limit and all(v.ok for v in used):
-            room = Decimal(limit) - max(v.number for v in used)
-            limits.append({"rule_id": rule_id, "title": case.pack["rules"][rule_id]["title"],
+            room = limit - max(v.number for v in used)
+            limits.append({"rule_id": rule_id, "title": rule["title"], "basis": "allotted" if rule_id == "R6" else "applied for",
                            "reached_at": display(max(room, Decimal(0)), "INR")})
     return {"label": LABEL, "allotted": display(allotted, "INR"),
             "shares": display(shares.value, "SHARES") if shares.status == "OK" else None,
             "assumptions": [f"Allotment is the amount divided by the subscription, at most the full amount.",
+                            "Holding and concentration are tested on the allotment. The other limits are tested on the full application.",
                             f"Price fixed at {display(at, 'INR_PER_SHARE')}.",
                             "Existing exposures are the verified figures in this appraisal."],
             "checks": [{"rule_id": c.rule_id, "title": c.threshold, "status": c.status,
