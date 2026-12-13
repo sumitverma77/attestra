@@ -15,6 +15,7 @@ from ..core.calc import Value
 from ..core.fields import CHOICES, FIELDS, OWN, PROPOSAL, SUBSCRIPTION, ZERO_IF_NONE, expected_slots
 from ..core.numbers import normalise
 from ..documents import pages
+from . import migrate
 
 
 class LedgerError(ValueError):
@@ -136,13 +137,19 @@ def _append_only(session, *_):
             raise LedgerError(f"{type(obj).__name__} is append-only.")
 
 
-def make_engine(url: str | None = None):
+def connect(url: str | None = None):
     url = url or os.environ.get("DATABASE_URL") or "sqlite:///attestra.db"
     url = re.sub(r"^postgres(?:ql)?://", "postgresql+psycopg://", url)  # the form most hosts hand out
     engine = create_engine(url, pool_pre_ping=True)
     if engine.dialect.name == "sqlite":
         event.listen(engine, "connect", lambda c, _: c.execute("PRAGMA foreign_keys=ON"))
-    Base.metadata.create_all(engine)
+    return engine
+
+
+def make_engine(url: str | None = None):
+    """Opens the database and brings its structure up to date."""
+    engine = connect(url)
+    migrate.upgrade(engine)
     return engine
 
 
