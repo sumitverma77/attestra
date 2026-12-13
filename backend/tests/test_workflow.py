@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from test_api import check, fact, view
 from test_pages import make, upload
 
-from attestra import auth, ledger
-from attestra.policy import PACK
+from attestra.store import auth, ledger
+from attestra.core.policy import PACK
 
 PAT = ("FIN.PAT", "FY2026")
 AMOUNT = "PROP.APPLICATION_AMOUNT"
@@ -168,7 +168,7 @@ def test_policy_needs_two_people_and_complete_rules(people):
 
 
 def test_policy_from_an_older_release_must_be_rewritten(people, client, ready, url):
-    from attestra import packs
+    from attestra.store import packs
     with Session(ledger.make_engine(url)) as s:
         row = s.scalars(select(packs.PackVersion)).first()
         body = json.loads(row.body)
@@ -334,8 +334,8 @@ def test_audit_export_shows_old_and_new_value(client, ready):
 
 
 def test_internal_documents_never_reach_the_ai(client, ready, monkeypatch):
-    from attestra import ai
-    monkeypatch.setattr(ai, "ask", lambda *a: pytest.fail("sent"))
+    from attestra.ai import claude
+    monkeypatch.setattr(claude, "ask", lambda *a: pytest.fail("sent"))
     v = view(upload(client, ready, make([(50, 60, "Limits")]), "policy.pdf", "Investment Policy"))
     doc = next(d for d in v["documents"] if d["kind"] == "Investment Policy")
     r = client.post(f"/api/appraisals/{v['id']}/documents/{doc['id']}/extract")

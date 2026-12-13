@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from attestra import ledger
+from attestra.store import ledger
 from attestra.api import create_app
 
 CODE = "a-long-setup-code-123"

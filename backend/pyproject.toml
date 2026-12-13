@@ -13,10 +13,10 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["attestra"]
+packages = ["attestra", "attestra.ai", "attestra.api", "attestra.core", "attestra.documents", "attestra.outputs", "attestra.store", "attestra.workflow"]
 
 [tool.setuptools.package-data]
-attestra = ["*.json"]
+attestra = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
