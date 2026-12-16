@@ -4,6 +4,8 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 **Status:** working prototype. It ships with a fictional sample company. No real issuer data is included. The table reader has been measured on a small sample (see below); time saved has not been measured.
 
+![Attestra overview of an appraisal: progress, policy checks and key ratios, shown for the fictional sample company](docs/screens/03-maker-overview.png)
+
 **[User guide with screenshots of every page and role](docs/guide.md)**
 
 ## What works
