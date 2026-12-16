@@ -20,6 +20,9 @@ services:
       DATABASE_URL: postgresql://attestra:${DB_PASSWORD:?run deploy/init.sh first}@db/attestra
       ATTESTRA_SETUP_CODE: ${ATTESTRA_SETUP_CODE:?run deploy/init.sh first}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ATTESTRA_AI_PROVIDER: ${ATTESTRA_AI_PROVIDER:-}
+      ATTESTRA_AI_MODEL: ${ATTESTRA_AI_MODEL:-}
     security_opt: ["no-new-privileges:true"]
     depends_on:
       db: { condition: service_healthy }

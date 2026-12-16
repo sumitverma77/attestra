@@ -13,6 +13,9 @@ DB_PASSWORD=$(secret)
 ATTESTRA_SETUP_CODE=$code
 # Optional, for AI suggestions on documents marked public
 ANTHROPIC_API_KEY=
+# Or use OpenAI instead: set both of these and leave ANTHROPIC_API_KEY empty
+OPENAI_API_KEY=
+ATTESTRA_AI_PROVIDER=
 EOF
 mkdir -p backups
 echo "Wrote .env. Keep it private. Setup code for the first visit: $code"

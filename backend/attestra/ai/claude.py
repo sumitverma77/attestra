@@ -17,6 +17,7 @@ from ..store import ledger
 from ..store.ledger import LedgerError
 
 DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_OPENAI_MODEL = "gpt-5"
 PAGES_PER_GROUP = 8
 GROUPS = {  # sections to look for, and the phrases that mark their pages
     ("Financials", "Since the last full year"): ["restated consolidated", "statement of profit and loss", "revenue from operations",
@@ -42,11 +43,53 @@ class Draft(BaseModel):
     paragraphs: list[str]
 
 
+def provider() -> str:
+    """ATTESTRA_AI_PROVIDER chooses; otherwise OpenAI is used only when its key is the one that is set."""
+    chosen = os.environ.get("ATTESTRA_AI_PROVIDER", "").strip().lower()
+    if chosen in {"anthropic", "openai"}:
+        return chosen
+    return "openai" if os.environ.get("OPENAI_API_KEY") and not os.environ.get("ANTHROPIC_API_KEY") else "anthropic"
+
+
 def model() -> str:
-    return os.environ.get("ATTESTRA_AI_MODEL", DEFAULT_MODEL)
+    return os.environ.get("ATTESTRA_AI_MODEL") or (DEFAULT_OPENAI_MODEL if provider() == "openai" else DEFAULT_MODEL)
+
+
+NOT_SET_UP = ("AI is not set up. Set ANTHROPIC_API_KEY, or OPENAI_API_KEY with ATTESTRA_AI_PROVIDER=openai, before starting "
+              "the app. Everything else works without it.")
 
 
 def ask(system: str, user: str, schema: type[BaseModel]):
+    """One structured request to the chosen AI service. The answer must fit the schema or it is refused."""
+    return (_ask_openai if provider() == "openai" else _ask_anthropic)(system, user, schema)
+
+
+def _ask_openai(system: str, user: str, schema: type[BaseModel]):
+    try:
+        import openai
+    except ImportError as e:
+        raise AiError("The OpenAI library is not installed. Run: pip install openai") from e
+    try:
+        r = openai.OpenAI(timeout=300).chat.completions.parse(
+            model=model(), messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            response_format=schema)
+    except openai.AuthenticationError as e:
+        raise AiError("The AI service refused the sign-in. Check your API key.") from e
+    except openai.RateLimitError as e:
+        raise AiError("The AI service is busy or your limit is reached. Try again later.") from e
+    except openai.APIStatusError as e:
+        raise AiError(f"The AI service returned an error ({e.status_code}): {str(e.message)[:200]}") from e
+    except openai.APIConnectionError as e:
+        raise AiError("The AI service could not be reached.") from e
+    except openai.OpenAIError as e:  # raised when there is no key
+        raise AiError(NOT_SET_UP) from e
+    choice = r.choices[0]
+    if choice.finish_reason != "stop" or choice.message.parsed is None:
+        raise AiError(f"The AI service did not complete the request ({choice.message.refusal or choice.finish_reason}).")
+    return choice.message.parsed
+
+
+def _ask_anthropic(system: str, user: str, schema: type[BaseModel]):
     extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"} if model() == DEFAULT_MODEL else {}
     try:
         r = anthropic.Anthropic(timeout=300).beta.messages.parse(
@@ -61,8 +104,7 @@ def ask(system: str, user: str, schema: type[BaseModel]):
     except anthropic.APIConnectionError as e:
         raise AiError("The AI service could not be reached.") from e
     except (anthropic.AnthropicError, TypeError) as e:  # raised when there are no credentials
-        raise AiError("AI is not set up. Set ANTHROPIC_API_KEY before starting the app. Everything else works "
-                      "without it.") from e
+        raise AiError(NOT_SET_UP) from e
     if r.stop_reason != "end_turn" or r.parsed_output is None:
         raise AiError(f"The AI service did not complete the request ({r.stop_reason}).")
     return r.parsed_output

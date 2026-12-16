@@ -56,7 +56,7 @@ docker compose up -d --wait
 
 ## AI suggestions
 
-Optional. Put your key after `ANTHROPIC_API_KEY=` in `.env` on the server, then run `docker compose up -d`. Only documents marked public can be sent.
+Optional. Put your key after `ANTHROPIC_API_KEY=` in `.env` on the server, then run `docker compose up -d`. To use OpenAI instead, fill in `OPENAI_API_KEY=` and set `ATTESTRA_AI_PROVIDER=openai`. Only documents marked public can be sent.
 
 ## Other hosts
 

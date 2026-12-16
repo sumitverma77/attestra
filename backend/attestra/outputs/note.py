@@ -16,8 +16,9 @@ from docx.shared import Pt, RGBColor
 from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, mapped_column
 
+from ..core import policy
 from ..core.calc import BY_CODE, CASES
-from ..core.fields import FIELDS, INTERNAL, PEERS, when as spoken, years
+from ..core.fields import FIELDS, INTERIM, INTERNAL, PEERS, PROPOSAL, when as spoken, years
 from ..core.numbers import display
 from ..store import ledger
 from ..store.ledger import Base, LedgerError, new_id, now
@@ -130,24 +131,98 @@ def body_of(case, section_id) -> tuple[str, str, str]:
     return (n.body, n.origin, n.actor) if n else (SECTIONS[section_id]["default"], "TEMPLATE", "")
 
 
+def _cellv(text, tag="", mark=""):
+    return {"text": text, "tag": tag, "mark": mark, "cite": ""}
+
+
 def tables(case, section) -> list[dict]:
+    out = []
+    if section.get("facts"):  # label and text side by side, as in the bank's memo layout
+        sign = section.get("signatures")
+        out.append({"heads": ["Name", "Signature"] if sign else ["Details"], "title": "", "kind": "facts", "rows": [
+            {"label": label, "cells": [{"parts": (p := parts(case, text)), "text": "".join(x["text"] for x in p),
+                                        "tag": "", "mark": "", "cite": ""}] + ([_cellv("")] if sign else [])}
+            for label, text in section["facts"]]})
+    interim = case.values.get(("INTERIM.PERIOD", "-")) if section.get("interim") else None
+    interim_fact = case.facts.get(("INTERIM.PERIOD", "-")) if interim and interim.ok else None
     groups = {}
     for ref in section["rows"]:
         d, f = (BY_CODE[ref[5:]], None) if ref.startswith("CALC.") else (None, FIELDS[ref])
+        yearly = False
         if d and d.scope == "CASE":
             heads, whens = ("Lower band", "Upper band"), CASES
         elif (d and d.scope in {"YEAR", "GROWTH"}) or (f and f.yearly):
             heads = whens = tuple(years(case.a.latest_fy))
+            yearly = True
         else:
             heads, whens = ("Value",), (None,)
         cells = []
         for w in whens:
             where = _locate(ref, w, case.a.latest_fy)
-            cells.append({"text": "n/a", "tag": "", "mark": "", "cite": ""}
-                         if where[0] == "calc" and where[1:] not in case.results else resolve(case, where))
+            cells.append(_cellv("n/a") if where[0] == "calc" and where[1:] not in case.results else resolve(case, where))
+        if yearly and interim_fact:  # the months since the last full year come first, as in the bank's layout
+            heads = (interim.text, *heads)
+            cells.insert(0, resolve(case, ("fact", INTERIM[ref], "-")) if ref in INTERIM else _cellv("-"))
         groups.setdefault(heads, []).append({"label": (d or f).label, "cells": cells})
-    out = [{"heads": list(h), "rows": rows} for h, rows in groups.items()]
+    tags = {interim.text: f"fact:{interim_fact.id}"} if interim_fact else {}
+    out += [{"heads": list(h), "title": "", "tags": tags, "rows": rows} for h, rows in groups.items()]
+    if section.get("limits") and (limits := _limits_table(case)):
+        out.append(limits)
+    for spec in section.get("lines", []):
+        if lines := _lines_table(case, spec):
+            out.append(lines)
     return out + ([peers] if section.get("peers") and (peers := _peer_table(case)) else [])
+
+
+def _limits_table(case) -> dict | None:
+    """Each limit as the bank lays it out: the rule, the amount, what is used, what is left and this application."""
+    rules, sme = case.pack["rules"], policy.segment(case.values) == "SME"
+    prop = case.values.get((PROPOSAL, "-"))
+    rows = []
+    for rid, (code, base) in policy.LIMITS.items():
+        if rid not in rules:
+            continue
+        tag = f"policy:{case.pack['id']}#{rid}"
+        t, limit = policy.threshold(rules[rid], sme), policy.limit_of(rid, case.values, rules[rid], sme)
+        b, cur = case.values.get((base, "-")), case.values.get((code, "-"))
+        if t is None:
+            narration = policy.NOT_SET
+        elif t < 1:
+            narration = f"{display(t, 'FRACTION')} of {FIELDS[base].label[0].lower()}{FIELDS[base].label[1:]}" + (
+                f" ({display(b.number, 'INR')})" if b and b.ok else "")
+        else:
+            narration = "Fixed amount"
+        used = cur.number if cur and cur.ok else None
+        rows.append({"label": rules[rid]["title"], "cells": [
+            _cellv(narration, tag), _cellv(display(limit, "INR") if limit is not None else "Not set", tag, "C"),
+            _cellv(display(used, "INR") if used is not None else "Not entered", tag, "C"),
+            _cellv(display(limit - used, "INR") if limit is not None and used is not None else "-", tag, "C"),
+            _cellv(display(prop.number, "INR") if prop and prop.ok else "Not entered", tag, "C")]})
+    return {"heads": ["Narration", "Limit", "Current exposure", "Available limit", "Application"], "title": "Limits",
+            "rows": rows} if rows else None
+
+
+_SPLIT = re.compile(r"\s*(?:\||:|\s[-\u2013\u2014]\s)\s*")
+
+
+def _lines_table(case, spec) -> dict | None:
+    """A list kept as one text, one item per line, such as the bank's holdings or the board."""
+    v, fact = case.values.get((spec["field"], "-")), case.facts.get((spec["field"], "-"))
+    if not v or not v.ok or not v.text:
+        return None
+    rows = []
+    for line in filter(None, (x.strip() for x in v.text.splitlines())):
+        bits = _SPLIT.split(line, maxsplit=1)
+        rows.append({"label": bits[0], "cells": [_cellv(bits[1] if len(bits) > 1 else "", f"fact:{fact.id}", "E")]})
+    return {"heads": spec["heads"], "title": spec["title"], "rows": rows}
+
+
+def deviation(case) -> str:
+    """The sample note's Deviation line. Only a full pass reads as no deviation."""
+    open_ = [c for c in case.checks if c.status not in {"PASS", "NOT_APPLICABLE"}]
+    if not open_:
+        return "No deviation."
+    return "Deviations or open checks: " + "; ".join(f"{c.rule_id} {c.status.replace('_', ' ').lower()}" for c in open_) + "."
 
 
 def _peer_table(case) -> dict | None:
@@ -160,7 +235,7 @@ def _peer_table(case) -> dict | None:
     rows = [{"label": f"{case.a.company}, at the upper price", "cells": [resolve(case, x) for x in own]}]
     rows += [{"label": case.values[("PEER.NAME", p)].text,
               "cells": [resolve(case, ("fact", c, p)) for c in ("PEER.EPS", "PEER.PE", "PEER.RONW", "PEER.NAV")]} for p in named]
-    return {"heads": ["EPS", "P/E", "Return on net worth", "Net asset value per share"], "rows": rows}
+    return {"heads": ["EPS", "P/E", "Return on net worth", "Net asset value per share"], "title": "Peer comparison", "rows": rows}
 
 
 def save(s, case, actor, section_id, body, origin="HUMAN", base_version=0) -> NoteVersion:
@@ -193,7 +268,8 @@ def as_json(case) -> list[dict]:
         out.append({"id": t["id"], "title": t["title"], "body": body, "origin": origin, "actor": actor,
                     "version_no": n.version_no if n else 0, "parts": parts(case, body), "tables": tables(case, t),
                     "typed_numbers": typed_numbers(body, case.a.latest_fy), "checks": t.get("checks", False),
-                    "human_only": t.get("human_only", False), "required": t.get("required", False)})
+                    "human_only": t.get("human_only", False), "required": t.get("required", False),
+                    "annexure": t.get("annexure", False), "deviation": deviation(case) if t.get("checks") else ""})
     return out
 
 
@@ -221,8 +297,9 @@ def _write(p, text, tag="", mark="", bold=False, italic=False, small=False):
 
 def _cell(cell, c):
     p = cell.paragraphs[0]
-    _write(p, c["text"], c["tag"], c["mark"])
-    if c["cite"]:
+    for part in c.get("parts") or [c]:
+        _write(p, part["text"], part.get("tag", ""), part.get("mark", ""))
+    if c.get("cite"):
         _write(p, f" [{c['cite']}]", "cite:" + c["tag"], small=True)
 
 
@@ -230,8 +307,11 @@ def write_tables(case, section, new_grid):
     """Yields after each table, so the caller can add space."""
     for table in tables(case, section):
         grid = new_grid(1 + len(table["heads"]))
+        if table.get("title"):
+            _write(grid.rows[0].cells[0].paragraphs[0], table["title"], bold=True)
         for cell, head in zip(grid.rows[0].cells[1:], table["heads"]):
-            _write(cell.paragraphs[0], head, f"period:{head}" if head.startswith("FY") else "", bold=True)
+            tag = table.get("tags", {}).get(head) or (f"period:{head}" if head.startswith("FY") else "")
+            _write(cell.paragraphs[0], head, tag, bold=True)
         for row in table["rows"]:
             cells = grid.add_row().cells
             _write(cells[0].paragraphs[0], row["label"], f"label:{row['label']}")
@@ -250,7 +330,7 @@ def _result(c) -> str:
 
 def write_checks(case, new_grid, new_paragraph):
     grid = new_grid(5)
-    for cell, head in zip(grid.rows[0].cells, ("Rule", "Requirement", "Clause", "Result", "Status")):
+    for cell, head in zip(grid.rows[0].cells, ("Particulars", "Investment policy guideline", "Clause", "Company", "Status")):
         _write(cell.paragraphs[0], head, bold=True)
     for c in case.checks:
         tag = f"policy:{case.pack['id']}#{c.rule_id}"
@@ -258,6 +338,8 @@ def write_checks(case, new_grid, new_paragraph):
                   _result(c), c.status.replace("_", " "))
         for cell, text in zip(grid.add_row().cells, values):
             _write(cell.paragraphs[0], text, tag)
+    _write(new_paragraph(), "Deviation: ", bold=True)
+    _write(new_paragraph(), deviation(case), f"policy:{case.pack['id']}")
     if case.head["withheld"]:
         _write(new_paragraph(), f"No overall conclusion: {'; '.join(case.head['withheld'])}.", f"policy:{case.pack['id']}")
 
@@ -283,8 +365,14 @@ def build(case, audit_hash: str) -> bytes:
     def grid(columns):
         return doc.add_table(rows=1, cols=columns, style="Light Grid Accent 1")
 
+    annexed = False
     for t in TEMPLATE:
-        _write(doc.add_heading(level=1), t["title"])
+        if t.get("annexure") and not annexed:
+            annexed = True
+            doc.add_page_break()
+            _write(doc.add_heading(level=1), "Annexure 1", "meta:annexure")
+        if t["id"] != "MEMO":
+            _write(doc.add_heading(level=2 if annexed else 1), t["title"])
         body, origin, _ = body_of(case, t["id"])
         if t["id"] == "RECOMMENDATION" and not body:
             body = "To be completed by the authorised officer."

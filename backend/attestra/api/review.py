@@ -1,8 +1,10 @@
 """Maker-checker: submit, confirm, return, approve and reopen."""
-from fastapi import APIRouter
+from typing import Annotated
 
-from ..workflow import cases
-from .deps import Checker, Db, Draft, Loaded, Maker, saved
+from fastapi import APIRouter, Depends
+
+from ..workflow import cases, compare
+from .deps import Checker, Db, Draft, Loaded, Maker, Reader, saved, upload
 from .models import Approve, Remark, Sign
 
 router = APIRouter()
@@ -48,3 +50,11 @@ def comment(a: Loaded, body: Remark, s: Db, who: Checker):
 def settle(a: Draft, comment_id: str, s: Db, who: Maker):
     cases.settle_comment(s, a, who, comment_id)
     return saved(s, a)
+
+
+@router.post("/appraisals/{appraisal_id}/compare")
+def compare_working(a: Loaded, data: Annotated[bytes, Depends(upload)], s: Db, who: Reader, filename: str = "working.xlsx"):
+    """Attestra's figures next to the bank's validated working, for a person to review. The file is not kept."""
+    out = compare.compare(s, cases.load(s, a), who, filename, data)
+    s.commit()
+    return out

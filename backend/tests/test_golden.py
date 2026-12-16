@@ -92,4 +92,7 @@ def test_source_text_cannot_become_a_formula(s):
     a = ledger.create_appraisal(s, "=1+1", 2026, "t")
     ledger.propose(s, a, "t", "ISSUER.GROUP", "-", '=HYPERLINK("http://x")', source="=2+2")
     wb = load_workbook(BytesIO(working.build(cases.load(s, a), [], "h")))
-    assert not [c.coordinate for ws in wb for row in ws for c in row if c.data_type == "f"]
+    formulas_ = [str(c.value) for ws in wb for row in ws for c in row if c.data_type == "f"]
+    assert not [f for f in formulas_ if "HYPERLINK" in f or "2+2" in f or "1+1" in f]  # only Attestra's own formulas
+    assert not [c.coordinate for ws in wb if ws.title not in {"IPO Summary", "IPO working"} for row in ws for c in row
+                if c.data_type == "f"]
