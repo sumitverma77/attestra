@@ -4,6 +4,8 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 
 **Status:** working prototype. It ships with a fictional sample company. No real issuer data is included. The table reader has been measured on a small sample (see below); time saved has not been measured.
 
+**[User guide with screenshots of every page and role](docs/guide.md)**
+
 ## What works
 
 - **Sign-in and roles:** maker, checker, compliance, viewer and admin. Viewers can open approved notes only.
