@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { api } from "../api.js";
 import { Icon, Pill, when } from "../components/ui.jsx";
 
 const FILES = [["IC_Note.docx", "IC Note (Word)"], ["IPO_Working.xlsx", "IPO Working (Excel)"], ["Exception_Report.xlsx", "Exception and audit report (Excel)"]];
@@ -34,6 +35,7 @@ export function Review({ base, data, user, post, busy }) {
       <p className="muted">{state === "APPROVED" ? "These are the approved files, stored at approval." : "Marked as draft until a checker approves this version."}{state !== "APPROVED" && data.templates.NOTE && ` The note uses the bank's template ${data.templates.NOTE}.`}{state !== "APPROVED" && data.templates.WORKING && ` The working uses the bank's template ${data.templates.WORKING}.`}</p>
       {older.length > 0 && <details><summary>Earlier approved files</summary><div className="row">{older.map((f) =>
         <a className="button" key={`${f.version_no}${f.name}`} href={`/api${base}/files/${f.name}?version=${f.version_no}`}>v{f.version_no} {f.name}</a>)}</div></details>}
+      <Compare base={base} />
       <h2>History</h2>
       {review.decisions.length === 0 && <p className="muted">Not submitted yet.</p>}
       <table><tbody>{review.decisions.toReversed().map((d, i) => <tr key={i}><td><Pill s={d.action} /></td><td>Version {d.version_no}<small>{d.comment}</small></td>
@@ -63,4 +65,33 @@ export function Review({ base, data, user, post, busy }) {
         : state === "APPROVED" ? "Approved. A checker can reopen it." : "The maker submits this when it is ready."}</p>}
     </aside>
   </div>;
+}
+
+const STATUS = { MATCH: ["ok", "Matches"], DIFFERS: ["error", "Differs"], ONE_SIDE: ["muted", "Only on one side"] };
+
+/** Attestra's figures next to a working the bank has already validated. The file is read and not kept. */
+function Compare({ base }) {
+  const [out, setOut] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pick = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true); setError("");
+    try { setOut(await api(`${base}/compare?filename=${encodeURIComponent(file.name)}`, file)); }
+    catch (x) { setError(x.message); } finally { setBusy(false); }
+  };
+  return <>
+    <h2>Compare with a validated working</h2>
+    <p className="muted">Upload the bank's own validated Excel working. Each figure is shown next to Attestra's for you to review. Nothing is changed, and the file is not kept.</p>
+    <label className="button"><Icon n="upload" /> {busy ? "Reading" : "Choose a working (.xlsx)"}<input type="file" accept=".xlsx" hidden disabled={busy} onChange={pick} /></label>
+    {error && <p className="error" role="alert">{error}</p>}
+    {out && <>
+      <p>{out.filename}: {out.summary.MATCH} match, {out.summary.DIFFERS} differ, {out.summary.ONE_SIDE} only on one side.</p>
+      <table><thead><tr><th>Item</th><th className="num">Bank's working</th><th className="num">Attestra</th><th className="num">Difference</th><th>Result</th></tr></thead>
+        <tbody>{out.rows.map((r) => <tr key={r.item}><td>{r.item}{r.where && <small>{r.label}, {r.where}</small>}</td>
+          <td className="num">{r.bank}</td><td className="num">{r.attestra}</td><td className="num">{r.difference}</td>
+          <td className={STATUS[r.status][0]}>{STATUS[r.status][1]}</td></tr>)}</tbody></table></>}
+  </>;
 }

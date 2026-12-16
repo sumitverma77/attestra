@@ -29,7 +29,7 @@ from . import note, working
 
 KINDS = {"NOTE": ("IC Note", "docx", "word/document.xml"), "WORKING": ("IPO Working", "xlsx", "xl/workbook.xml")}
 MAX_BYTES, MAX_UNPACKED = 10 * 1024 * 1024, 100 * 1024 * 1024
-OWN_SHEETS = {"cover", "inputs", "calculations", "policy checks", "conflicts", "documents", "exceptions", "audit trail"}
+OWN_SHEETS = {"cover", "inputs", "calculations", "policy checks", "conflicts", "documents", "exceptions", "audit trail", "ipo summary", "ipo working"}
 MONEY = '"₹"#,##0.00" cr"'
 _FILLED = re.compile(r"/word/(document|header\d*|footer\d*)\.xml")
 _FETCH = re.compile(r"\b(DDE|DDEAUTO|INCLUDETEXT|INCLUDEPICTURE|LINK|IMPORT|DATABASE)\b", re.I)

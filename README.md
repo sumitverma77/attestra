@@ -117,13 +117,19 @@ In Excel, money is filled in ₹ crore as a real number, so your own formulas ca
 
 ### AI suggestions
 
-Optional. The app uses the Claude API with your own account:
+Optional. The app can use the Claude API or the OpenAI API, with your own account.
+
+Claude (the default):
 
 ```
 ant auth login     # or set ANTHROPIC_API_KEY
 ```
 
-Then start the app. The default model is `claude-opus-5-5`; set `ATTESTRA_AI_MODEL` to change it. If the model declines a request, the API may retry it on a fallback model.
+The default model is `claude-opus-5-5`. If the model declines a request, the API may retry it on a fallback model.
+
+OpenAI: set `OPENAI_API_KEY` and `ATTESTRA_AI_PROVIDER=openai`. The default model is `gpt-5`.
+
+Then start the app. Set `ATTESTRA_AI_MODEL` to use another model. Either way the AI only points at numbers on the page and drafts text; it never supplies a number, and only documents marked public are sent.
 
 Data goes to a local SQLite file. For PostgreSQL, set `DATABASE_URL=postgresql+psycopg://user:password@host/dbname`.
 

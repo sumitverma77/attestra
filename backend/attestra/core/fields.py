@@ -32,7 +32,7 @@ OWN = {PROPOSAL, SUBSCRIPTION, CONFLICT_FREE, TECH_LED}  # the bank's own judgem
 PEERS = [f"PEER{i}" for i in range(1, 7)]
 # The months after the last full year, next to the yearly field each one continues
 INTERIM = {"FIN.REV_OPS": "INTERIM.REV_OPS", "FIN.PBT": "INTERIM.PBT", "FIN.PAT": "INTERIM.PAT"}
-INTERNAL = {"Exposure", "Proposal", "Conditions"}  # sections built from the bank's own data
+INTERNAL = {"Exposure", "Proposal", "Conditions", "Memo", "Sign-off"}  # sections built from the bank's own data
 
 
 def _extra(code, label, section, unit="TEXT", yearly=False, may_be_negative=False):
@@ -72,9 +72,17 @@ _F = [
     _extra("ISSUE.OFS_SHARES", "Offer for sale shares", "Issue", "SHARES"),
     _extra("ISSUE.LEAD_MANAGERS", "Lead managers", "Issue"),
     _extra("ISSUE.OBJECTS", "Main object of the issue", "Issue"),
+    _extra("ISSUE.FACE_VALUE", "Face value per share", "Issue", "INR_PER_SHARE"),
+    _extra("ISSUE.RESERVATION", "Category split of the issue", "Issue"),
+    _extra("ISSUE.UNDERWRITER", "Underwritten by", "Issue"),
+    _extra("ISSUE.LISTING_DATE", "Tentative listing date", "Issue"),
+    _extra("CAP.PROMOTER_PRE_SHARES", "Promoter group shares before the issue", "Issue", "SHARES"),
     _extra("ISSUER.BUSINESS", "Business", "Company"),
     _extra("ISSUER.PROMOTERS", "Promoters", "Company"),
     _extra("ISSUER.BOARD", "Board of directors", "Company"),
+    _extra("ISSUER.INCORPORATED", "Date of incorporation", "Company"),
+    _extra("ISSUER.REG_OFFICE", "Registered and corporate office", "Company"),
+    _extra("ISSUER.STRATEGIES", "Key business strategies", "Company"),
     _extra("FIN.CONTINGENT", "Contingent liabilities", "Company", "INR"),
     _extra("RISK.KEY_1", "Key risk 1", "Company"),
     _extra("RISK.KEY_2", "Key risk 2", "Company"),
@@ -111,6 +119,14 @@ _F = [
     Field("CME.ALL_FORMS", "Capital market exposure in all forms", "Exposure", "INR"),
     Field("BANK.NET_WORTH", "Bank's net worth", "Exposure", "INR"),
     Field("BANK.CAPITAL_RESERVES", "Bank's paid-up capital and reserves", "Exposure", "INR"),
+    _extra("BANK.CAPITAL_FUNDS", "Bank's capital funds (Tier I and Tier II)", "Exposure", "INR"),
+    _extra("CME.HOLDINGS", "Current holdings, one per line as name: amount", "Exposure"),
+    _extra("MEMO.DATE", "Memo date", "Memo"),
+    _extra("MEMO.TO", "Memo to", "Memo"),
+    _extra("MEMO.FROM", "Memo from", "Memo"),
+    _extra("SIGN.PROPOSED_BY", "Proposed by (name and designation)", "Sign-off"),
+    _extra("SIGN.CHECKED_BY", "Checked by (name and designation)", "Sign-off"),
+    _extra("SIGN.APPROVED_BY", "Approved by (name and designation)", "Sign-off"),
     _extra("COND.TRACK_RECORD", "Good track record for the years the policy asks", "Conditions", "YESNO"),
     _extra("COND.NO_LEGAL", "No material legal cases against the company", "Conditions", "YESNO"),
     _extra("COND.NO_DEFAULT", "No default in the years the policy asks, and not on the RBI defaulter list", "Conditions", "YESNO"),

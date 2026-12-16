@@ -184,7 +184,8 @@ def test_ai_draft_with_a_number_is_refused(client, monkeypatch):
 
 
 def test_ai_without_credentials_gives_a_clear_message(client, monkeypatch, tmp_path):
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL"):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY",
+                 "ATTESTRA_AI_PROVIDER"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
     for name in ("HOME", "USERPROFILE", "APPDATA"):
@@ -228,6 +229,7 @@ def test_ai_request_on_the_wire(monkeypatch, stop, ok):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.delenv("ATTESTRA_AI_PROVIDER", raising=False)
     try:
         if ok:
             assert claude.ask("s", "u", claude.Draft).paragraphs == ["Fine."]
@@ -241,3 +243,45 @@ def test_ai_request_on_the_wire(monkeypatch, stop, ok):
     assert body["output_config"]["effort"] == "medium" and body["output_config"]["format"]["type"] == "json_schema"
     assert "server-side-fallback-2026-07-01" in seen["headers"]["anthropic-beta"]
     assert not {"temperature", "tool_choice", "thinking"} & set(body)
+
+
+@pytest.mark.parametrize("finish,ok", [("stop", True), ("length", False)])
+def test_openai_request_on_the_wire(monkeypatch, finish, ok):
+    """OpenAI is chosen by its key alone, and asked for the same checked structure as Claude."""
+    seen = {}
+
+    class Service(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen["path"], seen["body"] = self.path, json.loads(self.rfile.read(int(self.headers["content-length"])))
+            reply = {"id": "c", "object": "chat.completion", "created": 0, "model": "x", "usage": None,
+                     "choices": [{"index": 0, "finish_reason": finish, "logprobs": None, "message": {
+                         "role": "assistant", "refusal": None, "content": '{"paragraphs": ["Fine."]}' if ok else '{"para'}}]}
+            data = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Service)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for name in ("ANTHROPIC_API_KEY", "ATTESTRA_AI_PROVIDER", "ATTESTRA_AI_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+    try:
+        assert claude.provider() == "openai"
+        if ok:
+            assert claude.ask("s", "u", claude.Draft).paragraphs == ["Fine."]
+        else:
+            with pytest.raises(claude.AiError):
+                claude.ask("s", "u", claude.Draft)
+    finally:
+        server.shutdown()
+    body = seen["body"]
+    assert seen["path"].endswith("/chat/completions") and body["model"] == claude.DEFAULT_OPENAI_MODEL
+    assert body["response_format"]["type"] == "json_schema" and body["response_format"]["json_schema"]["strict"] is True
+    assert [m["role"] for m in body["messages"]] == ["system", "user"]
