@@ -2,6 +2,8 @@
 
 Terraform describes the AWS setup (`infra/`), and GitHub Actions runs it. Nobody changes the server by hand.
 
+**If your AWS login cannot create IAM roles** (as on the hackathon account), follow [aws-manual.md](aws-manual.md) instead.
+
 | Event | What happens |
 |---|---|
 | Pull request | Tests, checks and the Terraform plan as a comment |
