@@ -81,3 +81,12 @@ def comparable(code: str, number, raw: str) -> str:
         except ValueError:
             pass
     return re.sub(r"[^\w%+-]", "", text)
+
+
+COMPANIES = {"RATING.AGENCY", "ISSUE.REGISTRAR"}  # fields that name one company
+
+
+def company(raw: str) -> str:
+    """A company's name without a closing Limited or Ltd. Private is kept: X Private Limited and X Limited can be two companies."""
+    text = re.sub(r"\bpvt\b", "private", re.sub(r"[.,]", " ", raw.lower()))
+    return re.sub(r"[^\w&+-]", "", re.sub(r"\s(?:limited|ltd)\s*$", "", text))

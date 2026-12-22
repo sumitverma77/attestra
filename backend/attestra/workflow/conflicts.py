@@ -15,7 +15,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..core import calc, policy
 from ..core.calc import Value
 from ..core.fields import FIELDS, OWN
-from ..core.numbers import display
+from ..core.numbers import COMPANIES, company, display
 from ..store import ledger
 from ..store.ledger import Base, LedgerError, new_id, now
 
@@ -142,6 +142,8 @@ def find(s, a, pack, facts=None) -> list[Conflict]:
         impact = []
         if _value(row) == _value(fact):
             kind, reason = "EQUIVALENT", "Same value after normalising."
+        elif row.code in COMPANIES and company(row.raw) == company(fact.raw) != "":
+            kind, reason = "EQUIVALENT", "The same company. Only the form of its name differs."
         else:
             before = _statuses(base | {slot: _as_input(fact)}, a.latest_fy, pack)
             after = _statuses(base | {slot: _as_input(row)}, a.latest_fy, pack)
