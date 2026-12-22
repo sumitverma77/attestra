@@ -416,3 +416,15 @@ def test_peer_median_waits_for_every_peer_and_falls_back(client, ready):
                  "base_version": old["version_no"], "reason": "Loss"}))
     assert result(v, "PEER_MEDIAN")["status"] == "MISSING_INPUT"
     assert result(v, "PE_PREMIUM")["display"] == "12.50%" and "Peer average P/E was used" in result(v, "PE_PREMIUM")["detail"]
+
+
+def test_bank_figures_follow_into_the_next_appraisal_to_be_verified(client):
+    def new(company):
+        return view(client.post("/api/appraisals", json={"company": company, "latest_fy": 2026}))
+
+    first = new("First Limited")
+    put(client, first, "BANK.NET_WORTH", "1000", scale="CRORE", source="Balance sheet", page=1, row_label="Net worth")
+    second = new("Second Limited")
+    v = next(f["current"] for f in second["facts"] if f["code"] == "BANK.NET_WORTH")
+    assert (v["status"], v["raw"]) == ("PROPOSED", "1000")
+    assert "First Limited" in v["reason"]

@@ -132,7 +132,7 @@ ant auth login     # or set ANTHROPIC_API_KEY
 
 The default model is `claude-opus-5-5`. If the model declines a request, the API may retry it on a fallback model.
 
-OpenAI: set `OPENAI_API_KEY` and `ATTESTRA_AI_PROVIDER=openai`. The default model is `gpt-5`.
+OpenAI: set `OPENAI_API_KEY` and `ATTESTRA_AI_PROVIDER=openai`. The default model is `gpt-6.2-sol`.
 
 Then start the app. Set `ATTESTRA_AI_MODEL` to use another model. Either way the AI only points at numbers on the page and drafts text; it never supplies a number, and only documents marked public are sent.
 

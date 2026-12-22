@@ -17,7 +17,7 @@ from ..store import ledger, passages
 from ..store.ledger import LedgerError
 
 DEFAULT_MODEL = "claude-opus-5-5"
-DEFAULT_OPENAI_MODEL = "gpt-5"
+DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
 PAGES_PER_GROUP = 8
 GROUPS = {  # sections to look for, and the phrases that mark their pages
     ("Financials", "Since the last full year"): ["restated consolidated", "statement of profit and loss", "revenue from operations",

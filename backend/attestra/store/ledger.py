@@ -186,6 +186,29 @@ def chain_intact(events: list[AuditEvent]) -> bool:
     return True
 
 
+# The bank's own figures that do not depend on who the issuer is
+BANK_WIDE = ("BANK.NET_WORTH", "BANK.CAPITAL_RESERVES", "BANK.CAPITAL_FUNDS", "CME.ALL_FORMS", "CME.TOTAL_EXPOSURE", "CME.HOLDINGS")
+
+
+def carry_bank_figures(s, a, actor) -> int:
+    """Start a new appraisal with the bank figures last verified, so nobody types them again. A person still verifies them."""
+    earlier = s.scalars(select(Appraisal).where(Appraisal.id != a.id, Appraisal.is_sample.is_(False))
+                        .order_by(Appraisal.created_at.desc()))
+    left = {(code, "-") for code in BANK_WIDE}
+    done = 0
+    for old in earlier:
+        for slot, v in current(s, old.id).items():
+            if slot in left and v.status == "VERIFIED":
+                left.discard(slot)
+                append_version(s, a, "FACT_CARRIED", actor, None, code=v.code, period=v.period, status="PROPOSED", raw=v.raw,
+                               scale=v.scale, number=v.number, source=v.source, page=v.page, row_label=v.row_label,
+                               column_header="", reason=f"Last verified for {old.company}. Check it is still current"[:900])
+                done += 1
+        if not left:
+            break
+    return done
+
+
 def create_appraisal(s, company, latest_fy, actor, is_sample=False) -> Appraisal:
     a = Appraisal(company=company, latest_fy=latest_fy, created_by=actor, created_at=now(), is_sample=is_sample)
     s.add(a)

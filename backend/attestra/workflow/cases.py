@@ -157,7 +157,8 @@ def confidence(case: Case, v) -> list[dict] | None:
 
 
 def _stale(case, at: datetime):
-    used = {case.evidence[f.id].document_id for f in case.facts.values() if f.id in case.evidence}
+    # issue terms on a snapshot do not change by the day; only market figures do
+    used = {case.evidence[f.id].document_id for f in case.facts.values() if f.id in case.evidence and f.code.startswith("MARKET.")}
     for d in case.documents:
         info, days = case.infos.get(d.id), FRESH_DAYS.get(d.kind)
         if days and d.id in used and info and info.as_of:
@@ -179,6 +180,7 @@ def exceptions(case: Case) -> list[dict]:
     def add(kind, severity, detail, blocks=False, subject=""):
         out.append({"kind": kind, "severity": severity, "detail": detail, "blocks": blocks, "subject": subject})
 
+    columns = {}  # one warning about a column usually covers a whole year of figures
     for code, period in expected_slots(case.a.latest_fy):
         f, v = FIELDS[code], case.facts.get((code, period))
         subject = f"{code} {period}"
@@ -205,7 +207,10 @@ def exceptions(case: Case) -> list[dict]:
             add("LOW_CONFIDENCE", "MAJOR", f"{name}: matched on text read from a scan", subject=subject)
         warning = (pages.header_warning(v.column_header, period) or pages.basis_warning(v.column_header)) if f.yearly and v.column_header else None
         if warning:
-            add("PERIOD", "MAJOR", f"{name}: {warning}", subject=subject)
+            columns.setdefault((period, warning), []).append((name, subject))
+    for (period, warning), hit in columns.items():
+        names = ", ".join(n.removesuffix(" " + period) for n, _ in hit)
+        add("PERIOD", "MAJOR", f"{period}, {len(hit)} figure{'s' * (len(hit) > 1)}: {warning} ({names})", subject=hit[0][1])
     for c in case.conflicts:
         if c.open:
             add("CONFLICT", "CRITICAL" if c.kind == "MATERIAL" else "MINOR",
