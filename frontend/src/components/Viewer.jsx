@@ -7,7 +7,7 @@ const place = ([x0, y0, x1, y1]) => ({
 });
 
 /** Shows one page. With onPick, clicking a word reports its box and Shift-click extends the selection. */
-export function Viewer({ base, documents, at, setAt, box, onPick, onLink, onRead, onBack, busy }) {
+export function Viewer({ base, documents, at, setAt, box, names, onPick, onLink, onRead, onBack, busy, texts }) {
   const doc = documents.find((d) => d.id === at.document_id);
   const url = `${base}/documents/${doc.id}`;
   const [page, setPage] = useState({ words: null, error: "" });
@@ -30,6 +30,17 @@ export function Viewer({ base, documents, at, setAt, box, onPick, onLink, onRead
   const reveal = () => { mark.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
   useEffect(reveal, [at.page, wide]);
 
+  const [spots, setSpots] = useState([]); // where the names of a list are on this page
+  const wanted = names?.join("\n");
+  useEffect(() => {
+    let live = true;
+    setSpots([]);
+    if (wanted) api(`${url}/pages/${at.page}/names`, { names: wanted.split("\n") }).then((found) => live && setSpots(found), () => {});
+    return () => { live = false; };
+  }, [url, at.page, wanted]);
+  const marks = box ? [box] : spots;
+  useEffect(reveal, [marks.length]);
+
   const go = (n) => setAt({ ...at, page: Math.min(Math.max(n, 1), doc.page_count) });
   const wordAt = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -38,7 +49,7 @@ export function Viewer({ base, documents, at, setAt, box, onPick, onLink, onRead
   };
   const click = (e) => {
     const w = wordAt(e);
-    if (w && onPick) onPick(e.shiftKey && box ? union(box, w) : w);
+    if (w && onPick) texts ? onPick(w, e.shiftKey) : onPick(e.shiftKey && box ? union(box, w) : w);
   };
   const search = async (e) => {
     e.preventDefault();
@@ -68,16 +79,16 @@ export function Viewer({ base, documents, at, setAt, box, onPick, onLink, onRead
       {hits.found.map((n) => <button key={n} aria-pressed={n === at.page} onClick={() => go(n)}>{n}</button>)}</p>}
     {page.error && <p className="error">{page.error}</p>}
     {onPick && page.words && <p className="muted">{page.words.length
-      ? "Click the value on the page. Shift-click another word to extend the selection."
-      : "This page is a scan. Read its text first, or link the page and type the value."}
-      {" "}<button onClick={onLink}>Link page only</button></p>}
+      ? texts ? "Click the first word of the text, then Shift-click the last word." : "Click the value on the page. Shift-click another word to extend the selection."
+      : texts ? "This page is a scan. Read its text first." : "This page is a scan. Read its text first, or link the page and type the value."}
+      {" "}{!texts && <button onClick={onLink}>Link page only</button>}</p>}
     {onRead && page.words?.length === 0 && <p><button className="primary" disabled={busy} onClick={read}>{busy ? "Reading" : "Read the text on this scan"}</button></p>}
     <div className="paper">
       <div className={onPick ? "sheet picking" : "sheet"} style={{ width: wide ? "180%" : "100%" }}
         onPointerMove={(e) => onPick && setHover(wordAt(e))} onPointerLeave={() => setHover(null)} onClick={click}>
         <img src={`/api${url}/pages/${at.page}/image`} alt={`${doc.filename}, page ${at.page}`} onLoad={reveal} draggable="false" />
         {hover && <i className="hover" style={place(hover)} />}
-        {box && <i className="mark" ref={mark} style={place(box)} />}
+        {marks.map((m, i) => <i key={i} className="mark" ref={i ? null : mark} style={place(m)} />)}
       </div>
     </div>
   </section>;

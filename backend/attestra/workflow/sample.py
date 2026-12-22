@@ -2,9 +2,10 @@
 import pymupdf
 
 from ..core.fields import FIELDS, PROPOSAL, SUBSCRIPTION
-from ..documents import pages
+from ..documents import finder, pages
+from ..documents import passages as reader
 from ..outputs import note
-from ..store import ledger
+from ..store import ledger, passages
 from . import cases
 
 LATEST_FY = 2026
@@ -25,11 +26,10 @@ _COMPANY = {
     "ISSUE.SEGMENT": ("MAINBOARD", "UNITS"), "ISSUE.OPEN_DATE": ("Sample opening date", "UNITS"),
     "ISSUE.CLOSE_DATE": ("Sample closing date", "UNITS"), "ISSUE.OFS_SHARES": ("10,00,000", "UNITS"),
     "ISSUE.LEAD_MANAGERS": ("Sample Capital Advisors", "UNITS"), "ISSUE.OBJECTS": ("New sample factory", "UNITS"),
-    "ISSUER.BUSINESS": ("Makes sample optical parts", "UNITS"), "ISSUER.PROMOTERS": ("Sample Family Trust", "UNITS"),
+    "ISSUER.PROMOTERS": ("Sample Family Trust", "UNITS"),
     "ISSUER.BOARD": ("Sample Chair and Sample Director", "UNITS"), "FIN.CONTINGENT": ("12", "CRORE"),
     "ISSUE.EXCHANGES": ("Sample Exchange", "UNITS"), "ISSUE.REGISTRAR": ("Sample Registry", "UNITS"),
-    "RISK.KEY_1": ("Depends on a few large customers", "UNITS"), "RISK.KEY_2": ("Imports key raw materials", "UNITS"),
-    "RISK.KEY_3": ("Working capital needs are high", "UNITS"), "ANCHOR.SHARES": ("12,00,000", "UNITS"),
+    "ANCHOR.SHARES": ("12,00,000", "UNITS"),
     "ANCHOR.PRICE": ("500", "UNITS"), "ANCHOR.TOP_NAME": ("Sample Growth Fund", "UNITS"),
     "ANCHOR.TOP_SHARES": ("3,00,000", "UNITS"), "ANCHOR.MF_SHARES": ("4,80,000", "UNITS"),
     "ANCHOR.TOP5_SHARES": ("7,20,000", "UNITS"), "ANCHOR.TOP10_SHARES": ("9,60,000", "UNITS"),
@@ -38,6 +38,14 @@ _COMPANY = {
     "MARKET.GMP": ("50", "UNITS"), "MARKET.GMP_DATE": ("Sample date", "UNITS"),
     "RATING.AGENCY": ("Sample Ratings", "UNITS"), "RATING.DATE": ("Sample rating date", "UNITS"),
 }
+_TEXTS = (  # headings in their own paragraphs, as an offer document prints them; the last value is the gap above
+    ("Internal Risk Factors", 24), ("1. We depend on a few large customers.", 24), ("Sample explanation of the first risk.", 24),
+    ("2. We import key raw materials.", 24), ("Sample explanation of the second risk.", 24),
+    ("3. Our working capital needs are high.", 24), ("Sample explanation of the third risk.", 24),
+    ("Our Business", 40), ("Overview", 24), ("We are a maker of sample optical parts.", 24), ("Sample explanation of the business.", 24),
+    ("OUR STRATEGIES", 24), ("Open a new sample factory", 24), ("Sample explanation of the first strategy, in a longer line.", 24),
+)
+_SHORT = {"We import key raw materials.": "Key raw materials are imported."}  # one item in the analyst's own words
 _BANK = {
     "ISSUER.INDUSTRY": ("Sample industry", "UNITS"), "ISSUER.GROUP": ("Sample group", "UNITS"),
     "BANK.EXISTING_SHARES": ("0", "UNITS"), "CME.INDUSTRY_EXPOSURE": ("25", "CRORE"),
@@ -92,6 +100,10 @@ def _pdf():
         for r, (code, (raw, _)) in enumerate(rows.items()):
             p.insert_text((50, 140 + r * step), FIELDS[code].label, fontsize=11)
             spots[(code, "-")] = right(p, 540, 140 + r * step, raw)
+    p, y = page("Risks and business", "Sample text."), 116
+    for line, gap in _TEXTS:
+        y += gap
+        p.insert_text((50, y), line, fontsize=11)
     return doc.tobytes(), spots
 
 
@@ -119,9 +131,12 @@ def load(s, actor, pending=True, proposal=None):
     for code, raw in _JUDGEMENTS.items():
         v = ledger.propose(s, a, actor, code, "-", raw, reason="Sample answer")
         ledger.decide(s, a, actor, v.id, True)
+    texts, _ = reader.read(doc.kind, [(n, pdf.words(n)) for n in range(1, doc.page_count + 1)])
+    passages.store(s, a, actor, doc, texts, finder.NAME)
+    for i in passages.load(s, a.id):
+        passages.save(s, a, actor, i.passage.id, "VERIFIED", _SHORT.get(i.passage.text, ""))
     for section, body in (("GROWTH", "A new sample factory is planned, which the offer would fund."),
-                          ("STRENGTHS", "Revenue and profit rose in each year shown, and cash exceeds a year of finance costs."),
-                          ("RISKS", "The table lists the key risks disclosed by the company.")):
+                          ("STRENGTHS", "Revenue and profit rose in each year shown, and cash exceeds a year of finance costs.")):
         note.save(s, cases.load(s, a), actor, section, body)
     if proposal:
         for code, raw, scale in ((PROPOSAL, proposal, "CRORE"), (SUBSCRIPTION, "2", "UNITS")):

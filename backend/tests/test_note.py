@@ -165,7 +165,8 @@ def test_ai_does_not_replace_a_value_from_the_same_document(ai_page):
     words, run = ai_page
     item = found("FIN.PAT", "FY2026", index_of(words, "(1,234.50)"))
     run(item)
-    assert run(item)[0]["summary"] | {"skipped": 0} == {"added": 0, "second_source": 0, "same": 1, "skipped": 0}
+    assert run(item)[0]["summary"] | {"skipped": 0} == {"added": 0, "second_source": 0, "same": 1, "skipped": 0,
+                                                         "approved": 0, "withdrawn": 0, "chosen": 0}
 
 
 def test_ai_draft_with_a_number_is_refused(client, monkeypatch):

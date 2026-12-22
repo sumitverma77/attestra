@@ -1,5 +1,6 @@
 """Parse numbers exactly as printed in Indian offer documents. No floats."""
 import re
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 SCALES = {"UNITS": Decimal(1), "LAKH": Decimal(10) ** 5, "MILLION": Decimal(10) ** 6, "CRORE": Decimal(10) ** 7}
@@ -60,3 +61,23 @@ def display(value: Decimal, unit: str) -> str:
     if unit == "X":
         return f"{q(value, 2)}x"
     return q(value, 0)
+
+
+# Numbers written as words
+NUMBER_WORDS = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|"
+    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|lakhs?|lacs?|crores?|millions?|billions?|"
+    r"doubl(?:e|ed|ing)|tripl(?:e|ed|ing)|twice|thrice|half|halved|percent|per cent|two-thirds|one-third|quarter)\b", re.I)
+
+
+def comparable(code: str, number, raw: str) -> str:
+    """One form for the same value, however it was written, so that two places can be compared."""
+    if number is not None:
+        return format(Decimal(number).normalize(), "f")
+    text = " ".join(raw.lower().split())
+    for written in ("%B %d, %Y", "%d-%b-%Y", "%d %B %Y") if code.endswith("_DATE") else ():
+        try:
+            return datetime.strptime(text, written).date().isoformat()
+        except ValueError:
+            pass
+    return re.sub(r"[^\w%+-]", "", text)

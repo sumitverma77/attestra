@@ -7,6 +7,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from ..core.calc import BY_CODE, to_excel
 from ..core.fields import FIELDS, OWN, expected_slots
+from ..store.passages import KINDS
 from ..store.ledger import confidentiality
 
 FORMATS = {"INR": "#,##0.00", "INR_PER_SHARE": "#,##0.00", "SHARES": "#,##0", "FRACTION": "0.00%", "X": '0.00"x"', "COUNT": "#,##0", "PERCENT": '0.00"%"'}
@@ -314,6 +315,10 @@ def build(case, problems, audit_hash, wb=None) -> bytes:
             cell.alignment = Alignment(horizontal="right")
 
     _ipo_sheets(wb, case, cells)
+    _sheet(wb, case, "Business and risks", ["Type", "Text in the note", "Exact text", "Source", "Page", "Status", "Wording", "Decided by"],
+           [12, 70, 90, 34, 7, 14, 18, 18],
+           [[KINDS[i.passage.kind], i.text if i.verified else "", i.passage.text, i.source, i.passage.page, i.version.status.lower(),
+             {"E": "Exact", "AI": "Drafted by AI", "": "Analyst's words"}[i.mark], i.version.actor] for i in case.passages if i.picked])
     _sheet(wb, case, "Policy checks", ["Rule", "Requirement", "Clause", "Status", "Actual", "Headroom", "Explanation",
                                        "Blocked by", "Limit used"], [8, 46, 24, 16, 46, 18, 52, 60, 12],
            [[c.rule_id, c.threshold, pack["rules"][c.rule_id]["clause"] or "Not confirmed", c.status.replace("_", " "),

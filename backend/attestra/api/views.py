@@ -3,24 +3,34 @@ import json
 from decimal import Decimal
 
 from ..core import calc
-from ..core.fields import FIELDS, PEERS, expected_slots, years
+from ..core.fields import FIELDS, PEERS, ZERO_IF_NONE, expected_slots, years
 from ..core.numbers import display
 from ..documents import pages
 from ..outputs import note
-from ..store import ledger
-from ..workflow import cases, conflicts
+from ..store import ledger, passages
+from ..workflow import cases, conflicts, proof
 
 def _fact(v, case):
     f, e = FIELDS[v.code], case.evidence.get(v.id)
     warning = (pages.header_warning(v.column_header, v.period) or pages.basis_warning(v.column_header)) if f.yearly and v.column_header else None
     return {k: getattr(v, k) for k in ("id", "version_no", "status", "raw", "scale", "source", "page", "row_label",
                                        "column_header", "reason", "actor", "created_at")} | {
-        "display": display(Decimal(v.number), f.unit) if v.number is not None else v.raw or "Not applicable",
+        "display": display(Decimal(v.number), f.unit) if v.number is not None else v.raw or (
+            display(Decimal(0), f.unit) if v.code in ZERO_IF_NONE else "Not applicable"),  # shown as it is counted
         "number": float(v.number) if v.number is not None else None,
         "confidence": cases.confidence(case, v),
-        "missing_citation": ledger.missing_citation(v), "warning": warning,
+        "missing_citation": ledger.missing_citation(v), "warning": warning, "automatic": v.actor == proof.NAME,
+        "proof": {"confirmed": p.confirmed, "doubts": p.doubts, "once": p.once} if (p := case.proofs.get((v.code, v.period))) else None,
         "scanned": bool(e and (e.document_id, v.page) in case.scanned),
         "evidence": {"document_id": e.document_id, "box": json.loads(e.box) if e.box else None} if e else None}
+
+
+def _passage(i, case):
+    p, v = i.passage, i.version
+    return {k: getattr(p, k) for k in ("id", "kind", "number", "text", "document_id", "page")} | {
+        "label": passages.KINDS[p.kind], "source": i.source, "box": json.loads(p.box), "scanned": (p.document_id, p.page) in case.scanned,
+        "version_no": v.version_no if v else 0, "status": v.status if i.picked else None, "summary": v.summary if i.picked else "",
+        "origin": v.origin if i.picked else "", "actor": v.actor if i.picked else ""}
 
 
 def _slots(case) -> list[tuple[str, str, bool]]:
@@ -70,6 +80,7 @@ def view(s, a) -> dict:
                                "confirmed": pack["confirmed"]},
         "conflicts": [conflicts.as_json(c) for c in case.conflicts],
         "exceptions": cases.exceptions(case),
+        "passages": [_passage(i, case) for i in case.passages],
         "note": note.as_json(case),
         "review": {
             "decisions": [{k: getattr(d, k) for k in ("version_no", "action", "comment", "actor", "created_at")}

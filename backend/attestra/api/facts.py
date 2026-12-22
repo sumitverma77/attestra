@@ -2,7 +2,7 @@
 from fastapi import APIRouter
 
 from ..store import ledger, packs
-from ..workflow import conflicts
+from ..workflow import conflicts, proof
 from .deps import Db, Draft, Maker, saved
 from .models import Cited, FactDecision, NewFact, NotApplicable, Resolve
 
@@ -24,12 +24,14 @@ def not_applicable(a: Draft, body: NotApplicable, s: Db, who: Maker):
 @router.post("/appraisals/{appraisal_id}/facts/{version_id}/decision")
 def decide(a: Draft, version_id: str, body: FactDecision, s: Db, who: Maker):
     ledger.decide(s, a, who, version_id, body.verified, body.reason)
+    proof.settle(s, a)  # another value may follow from this one
     return saved(s, a)
 
 
 @router.post("/appraisals/{appraisal_id}/second-sources", status_code=201)
 def second_source(a: Draft, body: Cited, s: Db, who: Maker):
     conflicts.add(s, a, who, **body.model_dump())
+    proof.settle(s, a)
     return saved(s, a)
 
 

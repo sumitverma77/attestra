@@ -22,14 +22,14 @@ from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from ..core.calc import BY_CODE, CASES
 from ..core.fields import FIELDS, OWN, PEERS, when as spoken
-from ..core.numbers import SCALES
+from ..core.numbers import NUMBER_WORDS, SCALES
 from ..core.policy import PACK
 from ..store.ledger import Base, LedgerError, new_id, now
 from . import note, working
 
 KINDS = {"NOTE": ("IC Note", "docx", "word/document.xml"), "WORKING": ("IPO Working", "xlsx", "xl/workbook.xml")}
 MAX_BYTES, MAX_UNPACKED = 10 * 1024 * 1024, 100 * 1024 * 1024
-OWN_SHEETS = {"cover", "inputs", "calculations", "policy checks", "conflicts", "documents", "exceptions", "audit trail", "ipo summary", "ipo working"}
+OWN_SHEETS = {"cover", "inputs", "calculations", "policy checks", "conflicts", "documents", "exceptions", "audit trail", "ipo summary", "ipo working", "business and risks"}
 MONEY = '"₹"#,##0.00" cr"'
 _FILLED = re.compile(r"/word/(document|header\d*|footer\d*)\.xml")
 _FETCH = re.compile(r"\b(DDE|DDEAUTO|INCLUDETEXT|INCLUDEPICTURE|LINK|IMPORT|DATABASE)\b", re.I)
@@ -293,7 +293,7 @@ def _loose(doc) -> list[str]:
         for p in root.iter(qn("w:p")):
             text = "".join(" " if next(t.iterancestors(qn("w:sdt")), None) is not None else t.text or "" for t in _texts(p))
             text = note.REFERENCE.sub(" ", text)
-            out += [w for w in text.split() if any(c.isnumeric() for c in w)] + [m.group() for m in note._WORDS.finditer(text)]
+            out += [w for w in text.split() if any(c.isnumeric() for c in w)] + [m.group() for m in NUMBER_WORDS.finditer(text)]
     return out
 
 
@@ -451,7 +451,8 @@ def _source(case, at, r) -> str:
         return "Calculated by Attestra, see the IPO Working"
     if r["cite"]:
         return r["cite"]
-    return "Proposed by the maker" if at[1] in OWN else "Not available" if r.get("missing") else case.facts[at[1:]].source or "Marked not applicable"
+    return "Proposed by the maker" if at[1] in OWN else "Not available" if r.get("missing") else (
+        f"Marked not applicable. {v.source}, p.{v.page}" if (v := case.facts[at[1:]]).source and v.status == "NOT_APPLICABLE" else v.source or "Marked not applicable")
 
 
 def _label(at) -> str:

@@ -12,7 +12,7 @@ from attestra.api import create_app
 from attestra.store import ledger
 
 
-HEAD = "0002"
+HEAD = "0005"
 
 
 def changes_needed(engine):
@@ -42,9 +42,10 @@ def test_a_database_from_before_migrations_keeps_its_data(url, tmp_path):
     engine = ledger.connect(url)
     old = MetaData()
     for table in ledger.Base.metadata.sorted_tables:
-        if table.name != "output_template":  # came later
+        if table.name not in {"output_template", "passage", "passage_version", "place"}:  # came later
             table.to_metadata(old)
     old.tables["fact_version"].c.status.type = String(12)  # became longer later
+    old.tables["fact_version"].c.raw.type = old.tables["alternative"].c.raw.type = String(200)
     old.create_all(engine)
     with engine.begin() as c:
         c.execute(text("INSERT INTO appraisal VALUES ('a1', 'Old Limited', 2026, :no, 'maker', '2026-01-01')"), {"no": False})

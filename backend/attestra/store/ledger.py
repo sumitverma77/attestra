@@ -54,7 +54,7 @@ class FactVersion(Base):
     period: Mapped[str] = mapped_column(String(10))
     version_no: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16))  # PROPOSED, VERIFIED, REJECTED, NOT_APPLICABLE
-    raw: Mapped[str] = mapped_column(String(200))
+    raw: Mapped[str] = mapped_column(String(1000))  # a risk heading can run to several lines
     scale: Mapped[str] = mapped_column(String(10))
     number: Mapped[str | None] = mapped_column(Text)  # exact decimal text, in rupees or shares
     source: Mapped[str] = mapped_column(String(200), default="")
@@ -341,8 +341,8 @@ def append_version(s, a, action, actor, previous, doc=None, box=None, **data) ->
 
 
 def prepare(s, a, code, period, raw, scale="UNITS", source="", page=None, row_label="", column_header="",
-            document_id=None, box=None) -> dict:
-    """Check a value and its citation. Used for facts and for second sources."""
+            document_id=None, box=None, parts=None) -> dict:
+    """Check a value and its citation. Used for facts and for second sources. `parts` are the pieces of a value our own code put together."""
     if (code, period) not in expected_slots(a.latest_fy):
         raise LedgerError(f"{code} {period} is not a field of this appraisal.")
     raw, scale, number = _clean(code, raw, scale)
@@ -352,7 +352,10 @@ def prepare(s, a, code, period, raw, scale="UNITS", source="", page=None, row_la
         if page is None:
             raise LedgerError("Give the page in the linked document.")
         words = page_words(s, doc, page)  # also refuses a page that does not exist
-        if box:
+        if box and parts:
+            if not pages.shows(words, box, parts):
+                raise LedgerError("The page does not show every part of this value at that place.")
+        elif box:
             pages.confirm(words, box, raw, FIELDS[code].unit)
     elif box:
         raise LedgerError("A place on a page needs a linked document.")
@@ -376,13 +379,14 @@ def propose(s, a, actor, code, period, raw, scale="UNITS", base_version=0, reaso
     return append_version(s, a, "FACT_PROPOSED", actor, previous, status="PROPOSED", reason=reason.strip(), **checked)
 
 
-def not_applicable(s, a, actor, code, period, base_version, reason) -> FactVersion:
+def not_applicable(s, a, actor, code, period, base_version, reason, doc=None, page=None, box=None) -> FactVersion:
     if (code, period) not in expected_slots(a.latest_fy) or code in {PROPOSAL, SUBSCRIPTION}:
         raise LedgerError("This field cannot be marked as not applicable.")
     if not reason.strip():
         raise LedgerError("Say why this does not apply.")
     previous = _previous(s, a, code, period, base_version, reason)
-    return append_version(s, a, "FACT_NOT_APPLICABLE", actor, previous, code=code, period=period,
+    return append_version(s, a, "FACT_NOT_APPLICABLE", actor, previous, doc, json.dumps(box) if box else None, code=code, period=period,
+                          source=doc.filename if doc else "", page=page,
                           status="NOT_APPLICABLE", raw="", scale="UNITS", number=None, reason=reason.strip())
 
 
@@ -395,7 +399,7 @@ def missing_citation(v: FactVersion) -> list[str]:
     return [k for k, x in need.items() if not x]
 
 
-def decide(s, a, actor, version_id, verified: bool, reason="") -> FactVersion:
+def decide(s, a, actor, version_id, verified: bool, reason="", action=None) -> FactVersion:
     v = s.get(FactVersion, version_id)
     if not v or v.appraisal_id != a.id:
         raise LedgerError("No such fact.")
@@ -408,7 +412,7 @@ def decide(s, a, actor, version_id, verified: bool, reason="") -> FactVersion:
     if not verified and not reason.strip():
         raise LedgerError("Give a reason for rejecting this fact.")
     e = s.get(Evidence, v.id)
-    return append_version(s, a, "FACT_VERIFIED" if verified else "FACT_REJECTED", actor, v,
+    return append_version(s, a, action or "FACT_VERIFIED" if verified else "FACT_REJECTED", actor, v,
                    s.get(Document, e.document_id) if e else None, e.box if e else None, code=v.code, period=v.period,
                    status="VERIFIED" if verified else "REJECTED", raw=v.raw, scale=v.scale, number=v.number,
                    source=v.source, page=v.page, row_label=v.row_label, column_header=v.column_header,

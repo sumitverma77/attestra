@@ -59,6 +59,11 @@ Upload the prospectus, anchor letter, NSE files and rating rationale. Each file 
 
 Every figure the note needs, by year. Green is verified, amber needs checking, grey is missing. Click a figure to see its page with the number highlighted, then **verify** it, or correct it with a reason. Every version is kept.
 
+Attestra approves a figure by itself when it is matched to its place on a page and no other page or document shows a different value. The figure shows what confirmed it, such as another page, another document or figures that add up. **Automatic** lists all of them, and **Found once** lists those that nothing else confirms, which are the ones worth a look. You can still change any of them. A figure waits for you, with the reason shown, when it comes from a scan, was worked out by the app without confirmation, differs somewhere else, or is the bank's own data or judgement. If you change or reject a figure, Attestra never approves it for you. If a later document shows a different value, the automatic approval is withdrawn and the conflict goes to Open items.
+
+### Business and risks
+Find facts in tables also lists the business overview, the strengths, the strategies and every numbered risk it can read in the prospectus, each with its exact text and page. If nobody has chosen yet, Attestra makes a first choice by the same rules for every company: the first three risks, then the first risk on each common subject such as customers, suppliers, legal cases, cash flow and debt, up to eight. The maker can add, shorten or take out any item. The exact text cannot be edited, and a short version cannot contain a number that the exact text does not have. Text the reader missed can be added by clicking its first and last word on the page. Only verified items reach the IC Note, and the checker confirms the selection before approving.
+
 ### Financials
 ![Financials](screens/06-maker-financials.png)
 

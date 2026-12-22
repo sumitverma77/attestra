@@ -11,6 +11,7 @@ function plan(data) {
   const missing = data.facts.filter((f) => f.critical && !PROPOSAL.includes(f.code) && (!f.current || f.current.status === "REJECTED")).length;
   const unverified = data.facts.filter((f) => f.current?.status === "PROPOSED" && !PROPOSAL.includes(f.code)).length;
   const amount = data.facts.filter((f) => PROPOSAL.includes(f.code));
+  const texts = data.passages.filter((p) => p.status);
   const conflicts = data.conflicts.filter((c) => c.open).length;
   const note = data.note.filter((n) => n.typed_numbers.length > 0 || (n.required && !n.body));
   const comments = data.review.comments.filter((c) => !c.resolved_by).length;
@@ -20,6 +21,8 @@ function plan(data) {
     ["Upload the offer documents", "maker", data.documents.length > 0, "No documents yet", "Documents"],
     ["Fill in the facts", "maker", missing === 0, `${missing} required facts missing. Use Find facts in tables, then add the rest by hand`, "Documents"],
     ["Verify each fact against its page", "maker", unverified === 0 && missing === 0, unverified ? `${unverified} waiting to be checked` : "Waiting for facts", "Facts"],
+    ["Choose the business, strategies and key risks", "maker", !data.note.find((n) => n.id === "RISKS")?.required && !texts.some((p) => p.status !== "VERIFIED"),
+      texts.length ? `${texts.filter((p) => p.status !== "VERIFIED").length || "No risks"} ${texts.some((p) => p.status !== "VERIFIED") ? "waiting to be checked" : "picked yet"}` : data.passages.length ? `${data.passages.length} found, none picked yet` : "Nothing found yet", "Business and risks"],
     ["Settle sources that differ", "maker", conflicts === 0, `${conflicts} to decide`, "Open items"],
     ["Propose an amount and expected subscription", "maker", amount.every(settled), amount.every((f) => f.current) ? "Entered, not verified yet" : "Not entered yet", "Facts"],
     ["Write the IC Note text", "maker", note.length === 0, `Needs work: ${note.map((n) => n.title).join(", ")}`, "IC Note"],

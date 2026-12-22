@@ -308,6 +308,39 @@ def confirm(words: list[Word], box, raw: str, unit: str) -> None:
         raise PageError(f"The page shows '{found[:80]}' at the selected place, not '{raw}'.")
 
 
+def shows(words: list[Word], box, parts: list[str]) -> bool:
+    """Whether every part of a value put together from several places is printed inside the box. Spacing and punctuation may differ."""
+    bare = lambda text: re.sub(r"[^\w%]", "", text.lower())
+    page = bare("".join(w.text for w in inside(words, box)))
+    return bool(parts) and all(bare(p) and bare(p) in page for p in parts)
+
+
+def places(words: list[Word], names: list[str]) -> list[list[float]]:
+    """The box around each name printed on the page. A name can wrap onto the next line of its own cell."""
+    bare = lambda text: re.sub(r"[^\w%]", "", text.lower())
+    printed = [(w, bare(w.text)) for w in words if bare(w.text)]
+
+    def follow(first, parts):
+        found = [first]
+        for part in parts:
+            last, high = found[-1], found[-1].y1 - found[-1].y0
+            following = next((w for w, text in printed if text == part and (
+                last.x0 < w.x0 < last.x1 + 0.03 if abs(w.y0 - last.y0) < high / 2
+                else 0 < w.y0 - last.y0 < high * 2.2 and abs(w.x0 - first.x0) < 0.02)), None)
+            if following is None:
+                return None
+            found.append(following)
+        return [min(w.x0 for w in found), min(w.y0 for w in found), max(w.x1 for w in found), max(w.y1 for w in found)]
+
+    boxes = []
+    for name in names:
+        parts = [bare(p) for p in name.split() if bare(p)]
+        hit = next((box for w, text in printed if parts and text == parts[0] and (box := follow(w, parts[1:]))), None)
+        if hit:
+            boxes.append(hit)
+    return boxes
+
+
 def header_warning(header: str, period: str) -> str | None:
     """Catch the classic slip: a figure taken from another year's column, or from a part-year."""
     found = {int(y) for y in _YEAR.findall(header)} | {2000 + int(y) for y in _SHORT_FY.findall(header) + _DATE.findall(header)}

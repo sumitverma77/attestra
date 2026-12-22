@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { Brand, Icon, Pill, words } from "./components/ui.jsx";
 import { Viewer } from "./components/Viewer.jsx";
 import { Home } from "./screens/Appraisals.jsx";
+import { BusinessRisks } from "./screens/BusinessRisks.jsx";
 import { Audit } from "./screens/AuditTrail.jsx";
 import { Documents } from "./screens/Documents.jsx";
 import { Editor } from "./screens/FactEditor.jsx";
@@ -19,10 +20,11 @@ import { Review } from "./screens/Review.jsx";
 import { Scenario } from "./screens/Scenario.jsx";
 import { SignIn } from "./screens/SignIn.jsx";
 import { Templates } from "./screens/Templates.jsx";
+import { namesOf, pagesOf } from "./spread.js";
 
 const TABS = [
-  ["This appraisal", [["Overview", "grid"], ["Documents", "file"], ["Facts", "list"]]],
-  ["Analysis", [["Financials", "chart"], ["Policy checks", "shield"], ["Open items", "alert"], ["Scenario", "sliders"]]],
+  ["This appraisal", [["Overview", "grid"], ["Documents", "file"], ["Facts", "list"], ["Business and risks", "alert"]]],
+  ["Analysis", [["Financials", "chart"], ["Policy checks", "shield"], ["Open items", "check"], ["Scenario", "sliders"]]],
   ["Output", [["IC Note", "note"], ["Review", "send"], ["Audit trail", "clock"]]],
 ];
 
@@ -37,6 +39,7 @@ export default function App() {
   const [at, setAt] = useState(null); // the page on screen: { document_id, page }
   const [picking, setPicking] = useState(false);
   const [pick, setPick] = useState(null);
+  const [item, setItem] = useState(null); // the business text, strategy or risk on screen
   const [found, setFound] = useState(null); // what the last AI search did
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62,7 +65,7 @@ export default function App() {
   const open = (path, body) => run(async () => { setData(await api(path, body)); setTab("Overview"); choose(null); setFound(null); });
   const base = `/appraisals/${data?.id}`;
   const post = (path, body) => run(async () => { setData(await api(base + path, body)); setPick(null); setPicking(false); });
-  const choose = (key) => { setSlot(key); setAt(null); setPick(null); setPicking(false); };
+  const choose = (key) => { setSlot(key); setItem(null); setAt(null); setPick(null); setPicking(false); };
   const upload = (file, about) => run(async () => setData(
     await api(`${base}/documents?${new URLSearchParams({ filename: file.name, ...about })}`, file)));
   const extract = (d, how) => run(async () => {
@@ -84,6 +87,10 @@ export default function App() {
     setData(fresh);
     review(fresh, slot);
   });
+  const pickText = (word, extend) => run(async () => { // from the first word clicked to the last, for exact text
+    const start = extend && pick?.start && here(pick) ? pick.start : word;
+    setPick({ ...at, start, end: word, ...(await api(`${base}/documents/${at.document_id}/pages/${at.page}/span`, { start, end: word })) });
+  });
   const pickBox = (box) => run(async () => setPick({
     ...at, ...(await api(`${base}/documents/${at.document_id}/pages/${at.page}/pick`, { box })) }));
 
@@ -104,11 +111,15 @@ export default function App() {
   const show = (code, period) => { setTab("Facts"); choose(`${code} ${period}`); };
   const openPage = (to) => { setTab("Documents"); choose(null); setAt(to); };
   const here = (e) => e?.document_id === at?.document_id && e?.page === at?.page ? e.box : null;
-  const stored = selected?.current && { ...selected.current.evidence, page: selected.current.page };
+  const texts = tab === "Business and risks";
+  const text = texts && data?.passages.find((p) => p.id === item);
+  const stored = text || selected?.current && { ...selected.current.evidence, page: selected.current.page };
+  const rest = !pick && !picking && selected?.current?.evidence?.document_id === at?.document_id && at?.page !== selected?.current?.page
+    && pagesOf(selected?.current).includes(at?.page) ? namesOf(selected.current) : null; // the names of a list that runs onto this page
   const viewer = at && <Viewer base={base} documents={data.documents} at={at} setAt={setAt}
-    box={pick ? here(pick) : here(stored)} onBack={() => { setAt(null); setPicking(false); }}
+    names={rest} texts={texts} box={pick ? here(pick) : here(stored)} onBack={() => { setAt(null); setPicking(false); }}
     onRead={editable ? () => run(async () => setData(await api(`${base}/documents/${at.document_id}/pages/${at.page}/ocr`, {}))) : null} busy={busy}
-    onPick={picking ? pickBox : null} onLink={() => setPick({ ...at, box: null })} />;
+    onPick={picking ? texts ? pickText : pickBox : null} onLink={() => setPick({ ...at, box: null })} />;
   const count = { "Open items": data?.exceptions.filter((e) => e.blocks).length };
   const screens = [["Appraisals", "home"], ...(user.role === "VIEWER" ? [] : [["Policy rules", "shield"], ["Templates", "note"]]), ...(user.role === "ADMIN" ? [["People", "people"]] : [])];
   const turn = (t) => { setTab(t); setError(""); choose(null); };
@@ -141,6 +152,8 @@ export default function App() {
             documents={data.documents} pick={pick} openAt={(to, choosing) => { setAt(to); setPicking(choosing); setPick(null); }} post={post} busy={busy} />
             : <p className="muted">Select a fact to see its source, change it or verify it.</p>}
         </Facts>}
+        {texts && <BusinessRisks data={data} item={text} open={(id) => { choose(null); setItem(id); }} viewer={viewer} picking={picking} pick={pick} post={post} editable={editable} busy={busy}
+          openAt={(to, choosing) => { setAt(to); setPicking(choosing); setPick(null); }} />}
         {tab === "Documents" && (viewer || <Documents data={data} meta={meta} upload={upload} extract={extract} found={found}
           openAt={setAt} editable={editable} busy={busy} />)}
         {tab === "Financials" && <Financials data={data} show={show} />}
