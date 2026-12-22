@@ -137,6 +137,10 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 .doc h2 { margin: 0; overflow-wrap: anywhere; } .doc dl { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin: .7rem 0; }
 .files { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .8rem; margin: .6rem 0; } .files a { display: flex; gap: .7rem; align-items: center; padding: .9rem; } .files .icon { color: var(--brand); }
 
+/* Business and risks */
+.passage { display: flex; gap: .8rem; align-items: start; justify-content: space-between; } .passage b { font-weight: 500; color: var(--text); } .passage[aria-pressed="true"] { background: var(--tint); }
+.find { width: 100%; margin-bottom: 1rem; } blockquote { margin: 0 0 .7rem; padding: .7rem .9rem; border-left: 3px solid var(--brand); background: #f8fafc; overflow-wrap: anywhere; }
+
 /* Conflicts and note */
 .conflict { margin-bottom: 1rem; } .conflict h3 { margin-top: 0; } .sides { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
 .option { border: 1px solid var(--line); border-radius: 10px; padding: .9rem; align-content: start; justify-items: start; } .option input { width: auto; } .option .big { color: var(--text); } .option.chosen { border-color: var(--brand); background: var(--tint); }

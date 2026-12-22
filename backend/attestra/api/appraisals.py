@@ -26,7 +26,9 @@ def index(s: Db, user: Anyone):
 
 @router.post("/appraisals", status_code=201)
 def create(body: NewAppraisal, s: Db, who: Maker):
-    return saved(s, ledger.create_appraisal(s, body.company.strip(), body.latest_fy, who))
+    a = ledger.create_appraisal(s, body.company.strip(), body.latest_fy, who)
+    ledger.carry_bank_figures(s, a, who)
+    return saved(s, a)
 
 
 @router.post("/sample", status_code=201)

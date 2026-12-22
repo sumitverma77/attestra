@@ -6,6 +6,7 @@ MATERIAL    anything else                      blocks everything that depends on
 """
 import json
 from dataclasses import dataclass, replace
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import ForeignKey, Integer, String, Text, select
@@ -32,7 +33,7 @@ class Alternative(Base):
     appraisal_id: Mapped[str] = mapped_column(ForeignKey("appraisal.id"), index=True)
     code: Mapped[str] = mapped_column(String(40))
     period: Mapped[str] = mapped_column(String(10))
-    raw: Mapped[str] = mapped_column(String(200))
+    raw: Mapped[str] = mapped_column(String(1000))
     scale: Mapped[str] = mapped_column(String(10))
     number: Mapped[str | None] = mapped_column(Text)
     document_id: Mapped[str | None] = mapped_column(ForeignKey("document.id"))
@@ -78,7 +79,15 @@ class Conflict:
 
 
 def _value(row) -> str:
-    return str(Decimal(row.number).normalize()) if row.number is not None else " ".join(row.raw.lower().split())
+    if row.number is not None:
+        return str(Decimal(row.number).normalize())
+    text = " ".join(row.raw.lower().split())
+    for written in ("%B %d, %Y", "%d-%b-%Y", "%d %B %Y") if row.code.endswith("_DATE") else ():
+        try:
+            return datetime.strptime(text, written).date().isoformat()  # October 15, 2026 is 15-Oct-2026
+        except ValueError:
+            pass
+    return text
 
 
 def _as_input(row) -> Value:

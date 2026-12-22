@@ -37,7 +37,7 @@ class NewAppraisal(BaseModel):
 class Cited(BaseModel):
     code: str
     period: str = "-"
-    raw: str = Field(max_length=200)
+    raw: str = Field(max_length=1000)
     scale: str = "UNITS"
     source: str = Field("", max_length=200)
     page: int | None = Field(None, ge=1, le=100000)
@@ -61,6 +61,31 @@ class NotApplicable(BaseModel):
 
 class PickRequest(BaseModel):
     box: Box
+
+
+class Span(BaseModel):
+    start: Box
+    end: Box
+
+
+class Names(BaseModel):
+    names: list[Text] = Field(max_length=100)
+
+
+class NewPassage(Span):
+    kind: str
+    document_id: str
+    page: int = Field(ge=1, le=100000)
+
+
+class PassageDecision(BaseModel):
+    status: str
+    summary: Text = ""
+    base_version: int = 0
+
+
+class PassageDraft(BaseModel):
+    base_version: int = 0
 
 
 class FactDecision(BaseModel):

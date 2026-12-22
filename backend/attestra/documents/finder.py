@@ -3,11 +3,11 @@ import re
 from decimal import Decimal
 
 from ..core.fields import FIELDS, INTERIM, INTERNAL, OWN, PEERS, years
-from ..core.numbers import NumberError, normalise, parse_number
+from ..core.numbers import NumberError, comparable, normalise, parse_number
 from ..store import ledger
 from ..store.ledger import LedgerError
-from . import anchor, pages
-from .suggest import Found
+from . import anchor, pages, wording
+from .suggest import Absent, Found, Seen, Worked
 
 NAME = "Table reader"
 # Other wordings of the same row. Exact matches only: a near match could be a different line of the statement.
@@ -31,6 +31,9 @@ ALIASES = {
                 "net cash flows from operating activities", "net cash from used in operating activities",
                 "net cash generated from used in operating activities", "net cash flow generated from operating activities",
                 "net cash flows generated from operating activities"],
+    "FIN.EPS_DILUTED": [f"{restated}diluted {eps}{end}" for restated in ("", "restated ")
+                        for eps in ("earnings per share", "earnings per equity share", "earnings loss per share", "eps")
+                        for end in ("", " in", " in rs", " in inr", " rs", " face value of", " of face value of")],
     "BANK.NET_WORTH": ["net worth"], "BANK.CAPITAL_RESERVES": ["paid up capital and reserves", "paid up share capital and reserves"],
     "ISSUE.LOT_SIZE": ["lot size", "bid lot", "market lot"],
     "PRICE.LOWER": ["floor price"], "PRICE.UPPER": ["cap price"],
@@ -50,11 +53,16 @@ _PRE_ISSUE = re.compile(r"equity shares outstanding (?:prior to|before)(?: and a
 _OFS = re.compile(r"offer for (?:sale|<\d+>)(?: <\d+>)* up to <(\d+)> equity shares", re.I)
 _NO_PROCEEDS = re.compile(r"our company (?:will|shall) not receive any (?:portion of the )?proceeds (?:from|of) the (?:offer|issue)(?! for sale)\b", re.I)
 # The statement itself comes before notes, ratios and reconciliations that repeat or adjust its figures
-_STATEMENTS = {**dict.fromkeys(("FIN.REV_OPS", "FIN.OTHER_INCOME", "FIN.PBT", "FIN.PBEI", "FIN.FIN_COST", "FIN.DA", "FIN.PAT",
+_STATEMENTS = {**dict.fromkeys(("FIN.REV_OPS", "FIN.OTHER_INCOME", "FIN.PBT", "FIN.PBEI", "FIN.FIN_COST", "FIN.DA", "FIN.PAT", "FIN.EPS_DILUTED",
                                 *INTERIM.values()),
                                re.compile(r"statement of profit (?:and|&) loss|profit (?:and|&) loss (?:account|statement)")),
                **dict.fromkeys(("FIN.TOTAL_EQUITY", "FIN.BORROWINGS", "FIN.CASH"),
                                re.compile(r"statement of assets (?:and|&) liabilities|balance sheet"))}
+
+
+# The cash flow statement adjusts profit by part of these lines, so its figure is not the one in the profit statement
+_ADJUSTED = {"FIN.FIN_COST", "FIN.OTHER_INCOME", "FIN.DA"}
+_CASH_FLOW = re.compile(r"statement of cash flows?|cash flows? statement|cash flows? from operating")
 
 
 def _label(text: str) -> str:
@@ -187,9 +195,19 @@ def _peers(s, doc, company) -> list[Found]:
             found.append(Found(code="PEER.NAME", period=peer, page=number, word=None, quote=label))
             found += [Found(code=code, period=peer, page=number, word=x[0][0], quote=None) for code, x in under.items()
                       if len(x) == 1 and re.search(r"\d", x[0][1].text)]
+            found += [Absent(code=code, period=peer, page=number, word=x[0][0], quote=None,
+                             reason=f"Page {number} prints {x[0][1].text} for {label}") for code, x in under.items()
+                      if len(x) == 1 and x[0][1].text.upper() in {"NA", "N.A.", "N/A"}]
         if count:
             return found
     return []
+
+
+def _percent_column(words, index) -> bool:
+    """Whether the heading above a figure says it is a percentage, such as '% of total income'."""
+    w = words[index]
+    return any(h.y1 <= w.y0 and h.x0 < w.x1 and h.x1 > w.x0 and (h.text.strip("*#^") in {"%", "(%)"} or h.text.lower().startswith("percent"))
+               for h in words)
 
 
 def _in_page(words, number, labels, periods) -> list[Found]:
@@ -220,7 +238,7 @@ def _in_page(words, number, labels, periods) -> list[Found]:
                                   quote="compare" if label in COMPARE else "part" if label in PARTS else None))
         # two columns that both look like one year cannot be told apart, so neither is used
         taken = [m.period for m in mine]
-        found += [m for m in mine if taken.count(m.period) == 1]
+        found += [m for m in mine if taken.count(m.period) == 1 and not _percent_column(words, m.word)]
     text = " ".join(f"<{i}>" if re.search(r"\d", w.text) else w.text for i, w in enumerate(words))
     if "PRICE.LOWER" in labels.values() and (m := _BAND.search(text)):
         ends = [int(g) for g in m.groups()]
@@ -234,8 +252,36 @@ def _in_page(words, number, labels, periods) -> list[Found]:
     return found
 
 
-def find(s, a, doc) -> tuple[list[Found], list[str]]:
-    """The best candidate for each fact, and a note wherever other pages show another value."""
+def _confirm(seen, best, amounts, joined, words_on):
+    """Sums that hold only when every figure in them was read correctly."""
+    form = lambda n: comparable("", n, "")
+    ratios = {slot: amounts(f) for slot, f in best.items() if slot[0] == "PEER.PE"}
+    average = best.get(("MARKET.PEER_PE", "-"))
+    if average and len(ratios) > 1 and None not in ratios.values() and (printed := amounts(average)) is not None:
+        if abs(sum(ratios.values()) / len(ratios) - printed) <= Decimal("0.0051"):
+            text = f"the {len(ratios)} peer ratios average to the printed {printed}"
+            seen.append(Seen("MARKET.PEER_PE", "-", average.page, form(printed), "SUM", text))
+            seen += [Seen(c, p, best[(c, p)].page, form(n), "SUM", text) for (c, p), n in ratios.items()]
+    sale, after = best.get(("ISSUE.OFS_SHARES", "-")), best.get(("CAP.PROMOTER_POST_SHARES", "-"))
+    if sale and (total := amounts(sale)) and (hit := wording.sellers(joined, total)):
+        page, sold = hit
+        text = f"the sellers listed on page {page} add up to the offer for sale"
+        seen.append(Seen("ISSUE.OFS_SHARES", "-", page, form(total), "SUM", text))
+        if isinstance(after, Worked) and {parse_number(n) for n in re.findall(r"[\d,]{4,}", after.row_label.split(" less ")[-1])} <= sold:
+            seen.append(Seen("CAP.PROMOTER_POST_SHARES", "-", page, form(parse_number(after.raw)), "SUM", text))
+    whole, held = best.get(("CAP.PRE_ISSUE_SHARES", "-")), best.get(("CAP.PROMOTER_PRE_SHARES", "-"))
+    if whole and held and (total := amounts(whole)) and (part := amounts(held)):
+        row = " ".join(w.text for w in words_on(held.page)[held.word:held.word + 25])
+        if any(abs(part / total * 100 - Decimal(x)) < Decimal("0.01") for x in re.findall(r"\b\d{1,2}\.\d{2}\b", row)):
+            text = "the printed percentage is this holding divided by all shares"
+            seen += [Seen(c, "-", held.page, form(n), "SUM", text) for c, n in (("CAP.PRE_ISSUE_SHARES", total), ("CAP.PROMOTER_PRE_SHARES", part))]
+
+
+def find(s, a, doc, seen=None) -> tuple[list[Found], list[str]]:
+    """The best candidate for each fact, and a note wherever other pages show another value.
+
+    `seen` collects every page that shows a value for a field, to confirm the one that is used."""
+    seen = [] if seen is None else seen
     internal = doc.kind == "Exposure summary"
     labels, periods, hits = _labels(internal), years(a.latest_fy), []
     readable, no_proceeds = False, None
@@ -254,7 +300,7 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
     if not readable:
         raise LedgerError("This document has no readable text. Read the scanned pages first.")
     best, value, notes = {}, {}, []
-    basis, compare, parts = {}, [], {}
+    basis, compare, parts, halves = {}, [], {}, {}
     for _, words, item in sorted(hits, key=lambda h: h[0], reverse=True):
         got, slot, f = pages.pick(words, list(words[item.word][:4])), (item.code, item.period), FIELDS[item.code]
         scale = got["scale"] if f.unit == "INR" else "UNITS"
@@ -267,10 +313,14 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
         if item.quote == "part":
             if number is not None and _STATEMENTS["FIN.BORROWINGS"].search(" ".join(w.text for w in words[:60]).lower()):
                 parts.setdefault(item.page, {}).setdefault(item.period, []).append(got["raw"])
+                halves.setdefault((item.page, item.period), []).append(number)
             continue
         if item.quote:
             compare.append((slot, number, got["raw"], item.page))
             continue
+        other_line = item.code in _ADJUSTED and _CASH_FLOW.search(" ".join(w.text for w in words[:80]).lower())
+        if number is not None and not other_line:
+            seen.append(Seen(item.code, item.period, item.page, comparable(item.code, number, "")))
         standalone = bool(f.yearly and pages.basis_warning(got["column_header"]))
         if slot not in best or value[slot] is None and number is not None:
             best[slot], value[slot], basis[slot] = item, number, standalone
@@ -290,7 +340,13 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
             notes.insert(0, f"No total is printed for Total borrowings. Page {page} shows the two parts: "
                             + "; ".join(f"{p} {' and '.join(shown[p])}" for p in told))
             missing = [p for p in missing if p not in told]
-    if no_proceeds and not internal:
+    seen += [Seen("FIN.BORROWINGS", period, page, comparable("", sum(two), ""), "SUM", 
+                  f"the two parts on page {page} add up to it" if len(two) == 2 else f"it is the only part that page {page} shows")
+             for (page, period), two in halves.items() if len(two) == 2 or len(two) == 1 and any(n == page and len(x) == 2 for (n, _), x in halves.items())]
+    page_words = [(n, ledger.page_words(s, doc, n)) for n in range(1, doc.page_count + 1)]
+    printed, told = wording.read(doc.kind, page_words, seen)
+    best = {(f.code, f.period): f for f in printed} | best  # a labelled table row beats a sentence
+    if no_proceeds and not internal and ("ISSUE.FRESH_AMOUNT", "-") not in best:
         notes.insert(0, f"Page {no_proceeds} says the company gets no proceeds from the offer. If there is no fresh issue, "
                         "mark Fresh issue amount as not applicable")
     if years_alone := sorted({p for (_, p), alone in basis.items() if alone}):
@@ -304,8 +360,20 @@ def find(s, a, doc) -> tuple[list[Found], list[str]]:
             best[("INTERIM.PERIOD", "-")] = Found(code="INTERIM.PERIOD", period="-", page=n, word=None, quote=quote)
     if doc.kind in {"RHP", "Other"}:
         best |= {(f.code, f.period): f for f in _peers(s, doc, a.company)}
+    if doc.kind in {"RHP", "Other"}:
+        def amounts(f):
+            return parse_number(f.raw) if isinstance(f, Worked) else _number(ledger.page_words(s, doc, f.page), f.word)
+
+        joined = [(n, w, *wording._joined(w)) for n, w in page_words if w]
+        _confirm(seen, best, amounts, joined, lambda n: ledger.page_words(s, doc, n))
+        shares = {c: amounts(f) for (c, _), f in best.items() if FIELDS[c].unit == "SHARES"}
+        best |= {(f.code, f.period): f for f in wording.locked_in(joined, shares, told)}
+        for (code, period), f in best.items():
+            if code == "PEER.NAME" and (again := wording._others(joined, code, [f.quote], {f.page})):
+                seen.append(again._replace(period=period, value=comparable(code, None, f.quote), text="the name is"))
+    notes = told + notes
     if doc.kind == "Anchor letter":  # its own table beats a label found elsewhere in the letter
-        found, told = anchor.read(s, doc, _rows)
+        found, told = anchor.read(s, doc, _rows, seen)
         best |= {(f.code, f.period): f for f in found}
         notes = told + notes
     return list(best.values()), notes

@@ -8,12 +8,13 @@ from sqlalchemy import ForeignKey, Integer, LargeBinary, String, Text, UniqueCon
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from ..core import calc, policy
-from ..core.fields import FIELDS, OWN, PROPOSAL, ZERO_IF_NONE, describe, expected_slots
+from ..core.fields import FIELDS, MOVED, OWN, PROPOSAL, ZERO_IF_NONE, describe, expected_slots
 from ..documents import pages
+from ..documents.suggest import CALCULATED
 from ..outputs import note, templates, working
-from ..store import ledger, packs
+from ..store import ledger, packs, passages
 from ..store.ledger import Base, LedgerError, new_id, now
-from . import conflicts
+from . import conflicts, proof
 
 FRESH_DAYS = {"NSE data": 1}  # a working default until the policy extract confirms it
 
@@ -95,6 +96,8 @@ class Case:
     signoffs: list
     events: list
     templates: dict
+    passages: list  # business, strategies and risks
+    proofs: dict  # why each value read from a document can, or cannot, be approved without a person
 
 
 def _rows(s, table, appraisal_id, order):
@@ -115,18 +118,20 @@ def load(s, a) -> Case:
     version_no = 1 + sum(d.action in {"RETURNED", "REOPENED"} for d in made)
     # an approved version keeps the policy it was approved under
     pack = packs.by_id(s, made[-1].pack_id) if state == "APPROVED" else packs.current(s)
-    facts = ledger.current(s, a.id)
+    facts, evidence = ledger.current(s, a.id), ledger.evidence(s, a.id)
+    documents, scanned = ledger.documents(s, a.id), ledger.scanned(s, a.id)
     found = conflicts.find(s, a, pack, facts)
     values = conflicts.block(ledger.eligible(facts), found)
     results = calc.compute(values, a.latest_fy)
     checks = policy.evaluate(values, results, a.latest_fy, pack)
     return Case(a=a, pack=pack, state=state, version_no=version_no, decisions=made, facts=facts, values=values,
                 conflicts=found, results=results, checks=checks, head=policy.headline(checks, pack),
-                notes=note.current(s, a.id), evidence=ledger.evidence(s, a.id), documents=ledger.documents(s, a.id),
-                infos=ledger.infos(s, a.id), metas=ledger.metas(s, a.id), scanned=ledger.scanned(s, a.id),
+                notes=note.current(s, a.id), evidence=evidence, documents=documents,
+                infos=ledger.infos(s, a.id), metas=ledger.metas(s, a.id), scanned=scanned,
                 comments=_rows(s, Comment, a.id, Comment.created_at),
                 signoffs=_rows(s, Signoff, a.id, Signoff.created_at), events=ledger.audit_events(s, a.id),
-                templates=templates.current(s))
+                templates=templates.current(s), passages=passages.load(s, a.id),
+                proofs=proof.assess(s, a, facts, evidence, found, documents, scanned))
 
 
 def require_draft(s, a):
@@ -139,6 +144,9 @@ def confidence(case: Case, v) -> list[dict] | None:
     if v.code in OWN or v.status == "NOT_APPLICABLE":
         return None
     e = case.evidence.get(v.id)
+    if e and v.row_label.startswith(CALCULATED):  # no single figure on the page to match
+        return [{"text": "Source file attached", "ok": True}, {"text": "Calculation recorded", "ok": True},
+                {"text": "Read from text, not a scan", "ok": (e.document_id, v.page) not in case.scanned}]
     found = [("Source file attached", bool(e)), ("Value matches the page", bool(e and e.box)),
              ("Read from text, not a scan", bool(e and e.box and (e.document_id, v.page) not in case.scanned)),
              ("Row label recorded", bool(v.row_label))]
@@ -149,7 +157,8 @@ def confidence(case: Case, v) -> list[dict] | None:
 
 
 def _stale(case, at: datetime):
-    used = {case.evidence[f.id].document_id for f in case.facts.values() if f.id in case.evidence}
+    # issue terms on a snapshot do not change by the day; only market figures do
+    used = {case.evidence[f.id].document_id for f in case.facts.values() if f.id in case.evidence and f.code.startswith("MARKET.")}
     for d in case.documents:
         info, days = case.infos.get(d.id), FRESH_DAYS.get(d.kind)
         if days and d.id in used and info and info.as_of:
@@ -171,6 +180,7 @@ def exceptions(case: Case) -> list[dict]:
     def add(kind, severity, detail, blocks=False, subject=""):
         out.append({"kind": kind, "severity": severity, "detail": detail, "blocks": blocks, "subject": subject})
 
+    columns = {}  # one warning about a column usually covers a whole year of figures
     for code, period in expected_slots(case.a.latest_fy):
         f, v = FIELDS[code], case.facts.get((code, period))
         subject = f"{code} {period}"
@@ -191,12 +201,16 @@ def exceptions(case: Case) -> list[dict]:
         e = case.evidence.get(v.id)
         name = describe(code, period, "")[:-2]
         if code not in OWN and not (e and e.box):
-            add("LOW_CONFIDENCE", "MAJOR", f"{name}: the value was typed and not matched on its page", subject=subject)
+            add("LOW_CONFIDENCE", "MAJOR", f"{name}: " + ("added up from several rows, so check the calculation" if v.row_label.startswith(CALCULATED)
+                                                    else "the value was typed and not matched on its page"), subject=subject)
         elif e and (e.document_id, v.page) in case.scanned:
             add("LOW_CONFIDENCE", "MAJOR", f"{name}: matched on text read from a scan", subject=subject)
         warning = (pages.header_warning(v.column_header, period) or pages.basis_warning(v.column_header)) if f.yearly and v.column_header else None
         if warning:
-            add("PERIOD", "MAJOR", f"{name}: {warning}", subject=subject)
+            columns.setdefault((period, warning), []).append((name, subject))
+    for (period, warning), hit in columns.items():
+        names = ", ".join(n.removesuffix(" " + period) for n, _ in hit)
+        add("PERIOD", "MAJOR", f"{period}, {len(hit)} figure{'s' * (len(hit) > 1)}: {warning} ({names})", subject=hit[0][1])
     for c in case.conflicts:
         if c.open:
             add("CONFLICT", "CRITICAL" if c.kind == "MATERIAL" else "MINOR",
@@ -209,6 +223,18 @@ def exceptions(case: Case) -> list[dict]:
         add("CONSISTENCY", "MAJOR", "The grey market premium has no date, so it cannot be judged", False, "MARKET.GMP -")
     if loss := interim_loss(case.values):
         add("CONSISTENCY", "MAJOR", f"The company made a loss after the last full year: {loss}", False, "INTERIM.PAT -")
+    for kind, label in (("BUSINESS", "Business"), ("STRENGTH", "Competitive strengths"), ("STRATEGY", "Business strategies"), ("RISK", "Key risks")):
+        picked = [i for i in case.passages if i.passage.kind == kind and i.picked]
+        if not picked and not any(k == kind and (v := case.values.get((c, "-"))) and v.ok for c, (k, _) in MOVED.items()):
+            add("MISSING", "MINOR", f"{label}: none picked for the note", subject="TEXT")
+        for i in picked:
+            name = f"{label}, page {i.passage.page}: {i.passage.text[:80]}{'...' if len(i.passage.text) > 80 else ''}"
+            if not i.verified:
+                add("UNVERIFIED", "CRITICAL", f"{name} unverified", True, "TEXT")
+            if (i.passage.document_id, i.passage.page) in case.scanned:
+                add("LOW_CONFIDENCE", "MAJOR", f"{name} was read from a scan", subject="TEXT")
+    for i, newer in passages.missing_in_newer(case.passages, case.documents):
+        add("STALE_DATA", "MAJOR", f"{i.source}, page {i.passage.page}: this text is not worded the same in {newer}", subject="TEXT")
     if not any(c == "PEER.NAME" for c, _ in case.facts):
         add("MISSING", "MINOR", "Listed peers: missing", False, "PEER.NAME PEER1")
     for d in _stale(case, datetime.now(timezone.utc)):
@@ -230,8 +256,9 @@ def exceptions(case: Case) -> list[dict]:
         typed = note.typed_numbers(body, case.a.latest_fy)
         if typed:
             add("UNSOURCED_NUMBER", "CRITICAL", f"{t['title']}: {', '.join(typed[:5])} has no source", True, "NOTE")
-        if t.get("required") and not body:
-            add("NOTE", "CRITICAL", f"{t['title']} has no text", True, "NOTE")
+        if note.needs_text(case, t):
+            add("NOTE", "CRITICAL", f"{t['title']} has no text" + (", and no item is verified under Business and risks"
+                                                                   if t.get("passages") else ""), True, "NOTE")
     for c in case.comments:
         if not c.resolved_by:
             add("COMMENT", "MAJOR", f"Open comment from {c.actor}: {c.body}", True, "REVIEW")
@@ -245,6 +272,8 @@ def content_hash(case: Case) -> str:
     body = [case.a.id, case.version_no, case.pack["id"], sorted(f.id for f in case.facts.values()),
             sorted(n.id for n in case.notes.values()), sorted(d.id for d in case.documents),
             sorted([c.alternative.id, c.resolution.id if c.resolution else ""] for c in case.conflicts)]
+    if any(i.version for i in case.passages):
+        body.append(sorted(i.version.id for i in case.passages if i.version))
     if case.templates:
         body.append(sorted(t.id for t in case.templates.values()))
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
@@ -264,6 +293,20 @@ def to_sign(s, case: Case) -> list[dict]:
             items.append((f"ZERO:{v.id}", f"{FIELDS[code].label} counted as zero. Reason: {v.reason}", False))
     if loss := interim_loss(case.values):
         items.append((f"INTERIM:{case.facts[('INTERIM.PAT', '-')].id}", f"Loss after the last full year: {loss}", True))
+    if used := [i for i in case.passages if i.verified]:
+        own = sum(bool(i.version.summary) for i in used)
+        chosen = sum(i.version.origin == "RULE" for i in used)
+        listed = sum(i.passage.kind == "RISK" for i in case.passages)
+        count = {k: sum(i.passage.kind == k for i in used) for k in passages.KINDS}
+        key = hashlib.sha256(",".join(sorted(i.version.id for i in used)).encode()).hexdigest()[:32]
+        items.append((f"TEXT:{key}", f"Business and risks: {count['RISK']} of {listed} listed risks, {count['STRENGTH']} strengths, {count['STRATEGY']} strategies and "
+                                     f"{count['BUSINESS']} business text are in the note, {own} in short form, {chosen} chosen by the app. Compare them with the "
+                                     "exact text, and check that no important risk is left out", False))
+    if auto := [v for v in case.facts.values() if v.actor == proof.NAME]:
+        key = hashlib.sha256(",".join(sorted(v.id for v in auto)).encode()).hexdigest()[:32]
+        once = sum(case.proofs[slot].once for v in auto if (slot := (v.code, v.period)) in case.proofs)
+        items.append((f"AUTO:{key}", f"{len(auto)} values were approved automatically. {len(auto) - once} are confirmed by a second place in the documents or by "
+                                     f"figures that add up, and {once} were found only once. Open Facts, choose Automatic, and look at the ones that matter", False))
     settled = set()
     for c in case.conflicts:
         if c.resolution and c.resolution.kind == "MATERIAL":
@@ -292,7 +335,7 @@ def to_sign(s, case: Case) -> list[dict]:
 
 def editors(s, case: Case) -> set[str]:
     out = {d.actor for d in case.decisions if d.action == "SUBMITTED"}
-    for table in (ledger.FactVersion, ledger.Document, conflicts.Alternative, note.NoteVersion):
+    for table in (ledger.FactVersion, ledger.Document, conflicts.Alternative, note.NoteVersion, passages.Passage, passages.PassageVersion):
         out |= set(s.scalars(select(table.actor).where(table.appraisal_id == case.a.id).distinct()))
     return out | {c.resolution.actor for c in case.conflicts if c.resolution}
 

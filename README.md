@@ -16,7 +16,8 @@ Evidence-backed IPO appraisal. Every number in the working traces to a verified 
 - **Source confidence:** every value shows which source checks it passes, such as whether it matches the page and sits in the right year's column. Nothing is estimated.
 - **Scanned pages:** read on this machine (OCR) and always flagged for a check by eye.
 - **Overview:** shows what is done, what is left and who does the next step. Facts can be checked one after another, each beside its page.
-- **Find facts in tables:** reads known rows from financial tables on this machine, without AI. It also reads the months since the last full year and the table of listed peers. It skips standalone statements and earlier part-years, and reports pages that show a different value. A person must verify every suggestion.
+- **Find facts in tables:** reads known rows from financial tables on this machine, without AI. It also reads the months since the last full year and the table of listed peers. It skips standalone statements and earlier part-years, and reports pages that show a different value.
+- **Automatic approval:** a value is approved without a person when it is matched to its place on a page and nothing contradicts it. A second document, another page or figures that add up confirm it, or it is marked as found only once. Scans, AI suggestions and worked-out values need that confirmation or a person. If a later document differs, the approval is withdrawn. A value that a person changed or rejected is never approved automatically. The bank's own data and judgements always need a person. The rules are in `workflow/proof.py`.
 - **AI suggestions (optional):** the AI points at a place on a page, and code reads the value from that place. A person must verify every suggestion. Only documents marked public can be sent.
 - **Conflicts:** record a second source for a fact. Equal values are linked, rounding differences need a confirmation, and anything that matters blocks the dependent checks until someone decides and says why.
 - **Calculations:** growth, margins, returns, valuation, the peer median and anchor allocation, in exact decimal arithmetic. EBITDA starts from profit before exceptional items when the document prints it.
@@ -131,7 +132,7 @@ ant auth login     # or set ANTHROPIC_API_KEY
 
 The default model is `claude-opus-5-5`. If the model declines a request, the API may retry it on a fallback model.
 
-OpenAI: set `OPENAI_API_KEY` and `ATTESTRA_AI_PROVIDER=openai`. The default model is `gpt-5`.
+OpenAI: set `OPENAI_API_KEY` and `ATTESTRA_AI_PROVIDER=openai`. The default model is `gpt-6.2-sol`.
 
 Then start the app. Set `ATTESTRA_AI_MODEL` to use another model. Either way the AI only points at numbers on the page and drafts text; it never supplies a number, and only documents marked public are sent.
 

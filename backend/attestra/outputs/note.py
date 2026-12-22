@@ -18,19 +18,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core import policy
 from ..core.calc import BY_CODE, CASES
-from ..core.fields import FIELDS, INTERIM, INTERNAL, PEERS, PROPOSAL, when as spoken, years
-from ..core.numbers import display
-from ..store import ledger
+from ..core.fields import FIELDS, INTERIM, INTERNAL, MOVED, PEERS, PROPOSAL, when as spoken, years
+from ..core.numbers import NUMBER_WORDS, display
+from ..store import ledger, passages
 from ..store.ledger import Base, LedgerError, new_id, now
 
 TEMPLATE = json.loads((Path(__file__).parents[1] / "data" / "note_template.json").read_text(encoding="utf-8"))
 OWN_POSITION = {"PROPOSED_SHARES", "BANK_HOLDING", "FULL_HOLDING", "EXPECTED_ALLOTMENT", "ALLOTTED_SHARES"}  # never sent to the AI
 SECTIONS = {t["id"]: t for t in TEMPLATE}
 REFERENCE = re.compile(r"\{\{\s*([A-Z0-9_.]+)(?:@([A-Z0-9]+))?\s*\}\}")
-_WORDS = re.compile(
-    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|"
-    r"thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|lakhs?|lacs?|crores?|millions?|billions?|"
-    r"doubl(?:e|ed|ing)|tripl(?:e|ed|ing)|twice|thrice|half|halved|percent|per cent|two-thirds|one-third|quarter)\b", re.I)
 
 
 class NoteVersion(Base):
@@ -61,7 +57,7 @@ def typed_numbers(text: str, latest_fy: int) -> list[str]:
     for label in years(latest_fy):
         rest = re.sub(rf"\b{label}\b", " ", rest)
     found = [m.group() for m in re.finditer(r"\S+", rest) if any(c.isnumeric() for c in m.group())]
-    return found + [m.group() for m in _WORDS.finditer(rest)]
+    return found + [m.group() for m in NUMBER_WORDS.finditer(rest)]
 
 
 def _locate(code, when, latest_fy):
@@ -89,6 +85,23 @@ def _locate(code, when, latest_fy):
     raise LedgerError(f"Unknown reference {{{{{code}{'@' + when if when else ''}}}}}.")
 
 
+def _picked(case, kind) -> list:
+    return [i for i in case.passages if i.passage.kind == kind and i.picked]
+
+
+def _words_of(case, kind, which) -> dict | None:
+    """Picked texts for a reference to a field that has moved. None when nothing is picked, so an older fact still shows."""
+    if not (items := _picked(case, kind)):
+        return None
+    items = items if which is None else items[which:which + 1]
+    if not items or not all(i.verified for i in items):
+        return {"text": "[not available" + (": unverified]" if items else "]"), "tag": "", "mark": "", "cite": "", "missing": True}
+    marks = {i.mark for i in items}
+    return {"text": "; ".join(i.text.rstrip(".") for i in items), "tag": f"passage:{items[0].passage.id}",
+            "mark": "AI" if "AI" in marks else "E" if marks == {"E"} else "",
+            "cite": "; ".join(dict.fromkeys(f"{i.source}, p.{i.passage.page}" for i in items))}
+
+
 def resolve(case, where) -> dict:
     """The text for a reference, its source tag and, for facts, its citation."""
     kind, *key = where
@@ -98,6 +111,8 @@ def resolve(case, where) -> dict:
         return {"text": key[0], "tag": f"period:{key[0]}", "mark": "", "cite": ""}
     if kind == "fact":
         code, period = key
+        if code in MOVED and (got := _words_of(case, *MOVED[code])):
+            return got
         v, fact = case.values.get((code, period)), case.facts.get((code, period))
         if v is None or not v.ok:
             why = "not applicable" if v and v.reason == "NOT_APPLICABLE" else "not available" + (
@@ -145,8 +160,16 @@ def tables(case, section) -> list[dict]:
             for label, text in section["facts"]]})
     interim = case.values.get(("INTERIM.PERIOD", "-")) if section.get("interim") else None
     interim_fact = case.facts.get(("INTERIM.PERIOD", "-")) if interim and interim.ok else None
+    kind, rows = section.get("passages"), section["rows"]
+    if kind and (items := [i for i in _picked(case, kind) if i.verified]):
+        out.append({"heads": ["Details"], "title": "", "kind": "facts", "rows": [
+            {"label": f"{passages.KINDS[kind]} {n}", "cells": [_cellv(i.text, f"passage:{i.passage.id}", i.mark)
+                                                              | {"cite": f"{i.source}, p.{i.passage.page}"}]} for n, i in enumerate(items, 1)]})
+    elif kind and not _picked(case, kind):  # an appraisal from before these had their own area
+        old = [c for c, (k, _) in MOVED.items() if k == kind]
+        rows = rows + (old if any((c, "-") in case.facts for c in old) else [])
     groups = {}
-    for ref in section["rows"]:
+    for ref in rows:
         d, f = (BY_CODE[ref[5:]], None) if ref.startswith("CALC.") else (None, FIELDS[ref])
         yearly = False
         if d and d.scope == "CASE":
@@ -238,6 +261,12 @@ def _peer_table(case) -> dict | None:
     return {"heads": ["EPS", "P/E", "Return on net worth", "Net asset value per share"], "title": "Peer comparison", "rows": rows}
 
 
+def needs_text(case, section) -> bool:
+    """A required section with nothing in it. Verified items are enough, so no text has to be written for them."""
+    return bool(section.get("required")) and not body_of(case, section["id"])[0] and not any(
+        i.verified for i in _picked(case, section.get("passages")))
+
+
 def save(s, case, actor, section_id, body, origin="HUMAN", base_version=0) -> NoteVersion:
     section = SECTIONS.get(section_id)
     if not section:
@@ -268,7 +297,7 @@ def as_json(case) -> list[dict]:
         out.append({"id": t["id"], "title": t["title"], "body": body, "origin": origin, "actor": actor,
                     "version_no": n.version_no if n else 0, "parts": parts(case, body), "tables": tables(case, t),
                     "typed_numbers": typed_numbers(body, case.a.latest_fy), "checks": t.get("checks", False),
-                    "human_only": t.get("human_only", False), "required": t.get("required", False),
+                    "human_only": t.get("human_only", False), "required": needs_text(case, t),
                     "annexure": t.get("annexure", False), "deviation": deviation(case) if t.get("checks") else ""})
     return out
 
@@ -398,7 +427,7 @@ def unsourced(data: bytes) -> list[str]:
     for root in [doc.element.body, *(x._element for sec in doc.sections for x in (sec.header, sec.footer))]:
         for t in root.iter(qn("w:t")):
             tagged = any(a.tag == qn("w:sdt") for a in t.iterancestors())
-            if not tagged and (any(c.isnumeric() for c in t.text or "") or _WORDS.search(t.text or "")):
+            if not tagged and (any(c.isnumeric() for c in t.text or "") or NUMBER_WORDS.search(t.text or "")):
                 bad.append(t.text)
     return bad
 
@@ -412,9 +441,11 @@ def fact_sheet(case) -> str:
         if not r.get("missing"):
             lines.append(f"{{{{{ref}}}}} = {label}: {r['text']}")
 
+    for code in MOVED:
+        add(code, FIELDS[code].label, ("fact", code, "-"))
     for (code, period), v in case.values.items():
         f = FIELDS[code]
-        if v.ok and f.section not in INTERNAL:
+        if code not in MOVED and v.ok and f.section not in INTERNAL:
             ref = code if period == "-" else f"{code}@{period}"
             add(ref, f"{f.label} {spoken(period)}".strip(), ("fact", code, period))
     for (code, period, price), r in case.results.items():

@@ -28,6 +28,10 @@ ZERO_IF_NONE = {"ISSUE.FRESH_AMOUNT", "CAP.LOCKED_IN_SHARES"}
 PROPOSAL = "PROP.APPLICATION_AMOUNT"
 SUBSCRIPTION = "PROP.EXPECTED_SUBSCRIPTION"
 CONFLICT_FREE, TECH_LED = "COND.NO_CONFLICT", "ISSUER.TECH_LED"
+# Texts that a person judges. They now have their own area; older appraisals still hold them as facts, and notes and
+# templates may refer to them. For each: the kind of text, and which one, or all together.
+MOVED = {"ISSUER.BUSINESS": ("BUSINESS", None), "ISSUER.STRATEGIES": ("STRATEGY", None),
+         "RISK.KEY_1": ("RISK", 0), "RISK.KEY_2": ("RISK", 1), "RISK.KEY_3": ("RISK", 2)}
 OWN = {PROPOSAL, SUBSCRIPTION, CONFLICT_FREE, TECH_LED}  # the bank's own judgement: needs a reason, not a source page
 PEERS = [f"PEER{i}" for i in range(1, 7)]
 # The months after the last full year, next to the yearly field each one continues
@@ -154,7 +158,7 @@ def when(period: str) -> str:
 
 
 def expected_slots(latest_fy: int) -> list[tuple[str, str]]:
-    return [(f.code, p) for f in _F for p in periods(f, latest_fy)]
+    return [(f.code, p) for f in _F if f.code not in MOVED for p in periods(f, latest_fy)]
 
 
 def describe(code: str, period: str, reason: str) -> str:

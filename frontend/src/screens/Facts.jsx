@@ -5,6 +5,8 @@ export function Facts({ data, slot, setSlot, viewer, review, children }) {
   const [only, setOnly] = useState("All");
   const groups = {
     All: () => true, "To verify": (f) => f.current?.status === "PROPOSED", Missing: (f) => f.current ? f.current.status === "REJECTED" : !f.spare,
+    Automatic: (f) => f.current?.automatic,
+    "Found once": (f) => f.current?.automatic && f.current.proof?.once,
     Settled: (f) => ["VERIFIED", "NOT_APPLICABLE"].includes(f.current?.status),
   };
   const codes = new Set(data.facts.filter(groups[only]).map((f) => f.code));
@@ -14,7 +16,7 @@ export function Facts({ data, slot, setSlot, viewer, review, children }) {
     const key = `${f.code} ${f.period}`;
     return <button className={`fact ${f.current?.status ?? "MISSING"}`} aria-pressed={key === slot} onClick={() => setSlot(key)}
       aria-label={`${f.label} ${f.period === "-" ? "" : spoken(f.period)}, ${f.current?.display ?? "no value"}, ${words(f.current?.status ?? "MISSING")}`}>
-      {f.current?.status === "NOT_APPLICABLE" ? "n/a" : f.current?.display ?? "Add"}</button>;
+      {f.current?.display === "Not applicable" ? "n/a" : f.current?.display ?? "Add"}</button>;
   };
   return <div className={viewer ? "split reading" : "split"}>
     {viewer || <section>

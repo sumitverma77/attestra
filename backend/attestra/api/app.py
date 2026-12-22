@@ -10,9 +10,9 @@ from ..ai import claude
 from ..core.numbers import NumberError
 from ..documents import pages
 from ..store import ledger
-from . import accounts, appraisals, documents, facts, notes, policy, review, templates
+from . import accounts, appraisals, documents, facts, notes, passages, policy, review, templates
 
-AREAS = (accounts, policy, templates, appraisals, documents, facts, notes, review)
+AREAS = (accounts, policy, templates, appraisals, documents, facts, passages, notes, review)
 
 
 def create_app(database_url: str | None = None) -> FastAPI:

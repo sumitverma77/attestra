@@ -35,7 +35,7 @@ def test_reads_the_statement_and_nothing_else(client):
         ("FIN.DA", "FY2026"): "200.00", ("FIN.DA", "FY2025"): "180.00", ("FIN.DA", "FY2024"): "150.00",
         ("FIN.PAT", "FY2026"): "600.00", ("FIN.PAT", "FY2025"): "(450.00)", ("FIN.PAT", "FY2024"): "300.00"}
     f = fact(v, "FIN.PAT", "FY2025")
-    assert (f["display"], f["status"], f["actor"]) == ("₹-45.00 cr", "PROPOSED", "Table reader")
+    assert (f["display"], f["status"], f["actor"]) == ("₹-45.00 cr", "VERIFIED", "Automatic check")
     assert not f["missing_citation"] and f["evidence"]["box"]
 
 
@@ -189,7 +189,7 @@ def test_share_counts_and_no_proceeds_from_the_offer_page(client):
     v = r["appraisal"]
     assert fact(v, "CAP.PRE_ISSUE_SHARES", "-")["raw"] == "9,876,543"
     assert fact(v, "ISSUE.OFS_SHARES", "-")["raw"] == "1,234,567"
-    assert fact(v, "ISSUE.FRESH_AMOUNT", "-") is None  # a person decides this, the reader only points to the page
+    assert fact(v, "ISSUE.FRESH_AMOUNT", "-") is None  # one statement is not enough, so a person decides
     assert any("no proceeds" in n for n in r["summary"]["skipped"])
 
 
@@ -293,5 +293,5 @@ def test_peer_table(client):
         page.insert_htmlbox(pymupdf.Rect(x, y - 10, x + 200, y + 8), text)
     v = view(run(client, doc.tobytes()), 200)["appraisal"]
     got = {(f["code"][5:], f["period"]): f["current"]["display"] for f in v["facts"] if f["current"]}
-    assert got == {("NAME", "PEER1"): "Alpha Glass Ltd.", ("EPS", "PEER1"): "\u20b94.00", ("PE", "PEER1"): "30.00x", ("RONW", "PEER1"): "11.50%", ("NAV", "PEER1"): "\u20b940.00",
+    assert got == {("NAME", "PEER1"): "Alpha Glass Ltd.", ("EPS", "PEER1"): "\u20b94.00", ("PE", "PEER1"): "30.00x", ("PE", "PEER2"): "Not applicable", ("RONW", "PEER1"): "11.50%", ("NAV", "PEER1"): "\u20b940.00",
                    ("NAME", "PEER2"): "Beta Glass Limited", ("EPS", "PEER2"): "\u20b9-2.00", ("RONW", "PEER2"): "-3.00%", ("NAV", "PEER2"): "\u20b920.00"}

@@ -6,10 +6,11 @@ from fastapi.responses import Response
 
 from ..ai import claude
 from ..documents import finder, pages, suggest
-from ..store import ledger
-from ..workflow import cases
+from ..documents import passages as reader
+from ..store import ledger, passages
+from ..workflow import cases, proof
 from .deps import Db, Draft, Loaded, Maker, saved, upload
-from .models import PickRequest
+from .models import Names, PickRequest, Span
 
 router = APIRouter()
 
@@ -53,6 +54,17 @@ def pick(doc: Doc, s: Db, number: int, body: PickRequest):
     return pages.pick(ledger.page_words(s, doc, number), body.box)
 
 
+@router.post(DOC + "/pages/{number}/span")
+def span(doc: Doc, s: Db, number: int, body: Span):
+    text, box = passages.span(s, doc, number, body.start, body.end)
+    return {"text": text, "box": box}
+
+
+@router.post(DOC + "/pages/{number}/names")
+def names(doc: Doc, s: Db, number: int, body: Names):
+    return pages.places(ledger.page_words(s, doc, number), body.names)
+
+
 @router.post(DOC + "/pages/{number}/ocr")
 def ocr(a: Draft, doc: Doc, s: Db, who: Maker, number: int):
     ledger.read_scan(s, a, who, doc, number)
@@ -66,11 +78,17 @@ def extract(a: Draft, doc: Doc, s: Db, who: Maker):
     found = claude.search(requests)
     cases.require_draft(s, a)
     summary = suggest.store(s, a, who, doc, found, f"AI ({claude.model()})")
+    summary |= proof.settle(s, a)
     return {"summary": summary, "appraisal": saved(s, a)}
 
 
 @router.post(DOC + "/find")
 def find_in_tables(a: Draft, doc: Doc, s: Db, who: Maker):
-    found, notes = finder.find(s, a, doc)
+    seen = []
+    found, notes = finder.find(s, a, doc, seen)
     summary = suggest.store(s, a, who, doc, found, finder.NAME, internal=doc.kind == "Exposure summary")
-    return {"summary": summary | {"skipped": summary["skipped"] + notes}, "appraisal": saved(s, a)}
+    proof.remember(s, a, doc, seen)
+    texts, told = reader.read(doc.kind, [(n, ledger.page_words(s, doc, n)) for n in range(1, doc.page_count + 1)])
+    listed = passages.store(s, a, who, doc, texts, finder.NAME)
+    summary |= proof.settle(s, a, doc)
+    return {"summary": summary | {"skipped": summary["skipped"] + notes + told, "texts": listed}, "appraisal": saved(s, a)}
