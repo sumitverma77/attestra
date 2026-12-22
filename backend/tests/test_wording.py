@@ -90,6 +90,21 @@ def test_exchange_page_agrees_with_the_offer_document(client):
     assert (kinds["ISSUE.OPEN_DATE"], kinds["ISSUE.REGISTRAR"], kinds["ISSUE.CLOSE_DATE"]) == ("EQUIVALENT", "EQUIVALENT", "MATERIAL")
 
 
+RATED = ("Rating Rationale August 14, 2026 | Mumbai Lumen Limited Rating Action Long Term Rating Crisil BBB+/Stable (Assigned) RBI "
+         "Short Term Rating Crisil A2 (Assigned) RBI Crisil Ratings has assigned its ratings.")
+
+
+@pytest.mark.parametrize("other, kind", [("Crisil Ratings Limited", "EQUIVALENT"), ("CRISIL Ratings Ltd.", "EQUIVALENT"),
+                                         ("Crisil Ratings Private Limited", "MATERIAL"), ("Crisil Limited", "MATERIAL"),
+                                         ("ICRA Limited", "MATERIAL")])
+def test_the_legal_ending_of_a_company_name_is_not_a_conflict(client, other, kind):
+    a = text_of(client, prose(RATED), kind="Rating rationale")[1]["appraisal"]
+    v = view(client.post(f"/api/appraisals/{a['id']}/second-sources", json={"code": "RATING.AGENCY", "period": "-", "raw": other, "scale": "UNITS",
+                                                                         "source": "Offer document", "page": 1, "row_label": "x"}))
+    c = next(c for c in v["conflicts"] if c["code"] == "RATING.AGENCY")
+    assert (c["kind"], c["open"]) == (kind, kind != "EQUIVALENT")
+
+
 def anchors(*shares):
     total = sum(shares)
     rows = [(f"{i + 1}.", f"Fund {chr(65 + i)}", f"{n:,}", f"{n * 100 / total:.2f}%", "10.00", f"{n * 10:,}.00") for i, n in enumerate(shares)]
