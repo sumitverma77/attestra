@@ -23,6 +23,7 @@ _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
 _YEAR_RANGE = re.compile(r"(?<!\d)((?:19|20)\d\d)\s*[-–/]\s*(\d\d)(?!\d)")
 _SHORT_FY = re.compile(r"\bFY\s*'?(\d\d)(?!\d)", re.I)
 _DATE = re.compile(r"(?<!\d)\d{1,2}[-/ ][A-Z][a-z]{2}[-/ ]'?(\d\d)(?!\d)")  # 31-Mar-26
+_NUMERIC_DATE = re.compile(r"(?<!\d)\d{1,2}[./-](\d{1,2})[./-](?:20)?\d\d(?!\d)")  # 30.09.2025
 _SCALE = re.compile(r"(?:\bin\s+(?:₹|`|Rs\.?|INR|Rupees|Indian Rupees)?|₹|`|\bRs\.?|\bINR)\s*(lakhs?|lacs?|millions?|mn|crores?)\b", re.I)
 _HEADER_LINE = re.compile(r"\b(?:ended|ending|as (?:at|of|on)|for the|fiscals?|financial|period|years?|march)\b", re.I)
 _MONTH = re.compile(r"\b(Jan|Feb|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\bmonths?\b|\bquarter\b", re.I)
@@ -349,7 +350,7 @@ def header_warning(header: str, period: str) -> str | None:
         found.add(int(start) // 100 * 100 + int(end))
     if found and int(period[2:]) not in found:
         return f"The column header says '{header}', but this fact is for {period}."
-    if _MONTH.search(header):
+    if _MONTH.search(header) or any(int(m) != 3 for m in _NUMERIC_DATE.findall(header)):
         return f"The column header says '{header}'. Check that it is a full year to March."
     return None
 

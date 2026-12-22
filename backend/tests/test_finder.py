@@ -231,14 +231,26 @@ def test_other_wordings_of_profit(client, label):
     assert raws(r["appraisal"], "FIN.DA") == {}
 
 
-def test_borrowings_in_two_parts_are_pointed_out_but_not_added_up(client):
+def test_borrowings_in_two_parts_are_added_up_for_a_person_to_check(client):
     xs = (360, 430, 500)
     page = [(50, 40, "Restated Statement of Assets and Liabilities"), *THREE,
             *line(130, "(i) Borrowings", "5.00", "4.00", "3.00", xs=xs), *line(170, "(i) Borrowings", "0.50", "0.40", "0.30", xs=xs)]
     r = view(run(client, make(page)), 200)
-    assert raws(r["appraisal"], "FIN.BORROWINGS") == {}
-    told = [n for n in r["summary"]["skipped"] if "two parts" in n]
-    assert len(told) == 1 and "FY2026 5.00 and 0.50" in told[0]
+    assert raws(r["appraisal"], "FIN.BORROWINGS") == {"FY2026": "5.50", "FY2025": "4.40", "FY2024": "3.30"}
+    f = fact(r["appraisal"], "FIN.BORROWINGS", "FY2026")
+    assert f["status"] == "PROPOSED" and "5.00 + 0.50" in f["row_label"], "the app worked it out, so a person checks it"
+
+
+def test_borrowings_of_another_company_do_not_replace_the_two_parts(client):
+    """A subsidiary's own table can print a total. The balance sheet decides, and the difference is told."""
+    xs = (360, 430, 500)
+    sheet = [(50, 40, "Restated Statement of Assets and Liabilities"), *THREE,
+             *line(130, "(i) Borrowings", "5.00", "4.00", "3.00", xs=xs), *line(170, "(i) Borrowings", "0.50", "0.40", "0.30", xs=xs)]
+    other = [(50, 40, "Our subsidiary"), *THREE, *line(130, "Total borrowings", "2.00", "1.00", "0.90", xs=xs)]
+    r = view(run(client, book(other, sheet)), 200)
+    assert raws(r["appraisal"], "FIN.BORROWINGS") == {"FY2026": "5.50", "FY2025": "4.40", "FY2024": "3.30"}
+    assert fact(r["appraisal"], "FIN.BORROWINGS", "FY2026")["status"] == "PROPOSED"
+    assert any("page 1 shows another total" in n for n in r["summary"]["skipped"])
 
 
 def letter(total, third="3,00,000"):

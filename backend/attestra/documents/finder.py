@@ -7,7 +7,7 @@ from ..core.numbers import NumberError, comparable, normalise, parse_number
 from ..store import ledger
 from ..store.ledger import LedgerError
 from . import anchor, pages, wording
-from .suggest import Absent, Found, Seen, Worked
+from .suggest import CALCULATED, Absent, Found, Seen, Worked
 
 NAME = "Table reader"
 # Other wordings of the same row. Exact matches only: a near match could be a different line of the statement.
@@ -20,8 +20,13 @@ ALIASES = {
                  for profit in ("profit", "profit loss") for items in ("items", "item", "and extraordinary items")],
     "FIN.FIN_COST": ["finance costs", "finance cost"],
     "FIN.DA": ["depreciation and amortisation", "depreciation and amortisation expense",
-               "depreciation and amortisation expenses"],
+               "depreciation and amortisation expenses",
+               # printed as one line with impairment, there is no separate figure to use
+               *(f"{three} {end}" for three in ("depreciation amortisation and impairment", "depreciation impairment and amortisation",
+                                                "depreciation and amortisation and impairment") for end in ("expense", "expenses"))],
     "FIN.PAT": ["profit after tax", "restated profit after tax",
+                *(f"{restated}{profit} after tax for the {time}" for restated in ("", "restated ") for profit in ("profit", "profit loss")
+                  for time in ("year", "period", "period year", "year period")),
                 *(f"{restated}{profit} for the {time}{tax}" for restated in ("", "restated ") for profit in ("profit", "profit loss")
                   for time in ("year", "period", "period year", "year period") for tax in ("", " net of tax", " after tax"))],
     "FIN.TOTAL_EQUITY": ["total equity"],
@@ -43,14 +48,16 @@ COMPARE = {"cash and cash equivalents at the end of the year": "FIN.CASH",
            "cash and cash equivalents at the end of the year period": "FIN.CASH",
            "cash and cash equivalents at the end of the period year": "FIN.CASH",
            "cash and cash equivalents at end of the year": "FIN.CASH"}
-# The two parts of total borrowings. Added up in a note only: a fact must be one figure that is printed on a page.
+# The two parts of total borrowings. Their sum is used when no page prints the same total.
 PARTS = {"borrowings", "non current borrowings", "current borrowings", "long term borrowings", "short term borrowings"}
-_ENUMERATOR = re.compile(r"^(?:[ivxl]+|[a-z]|\d+)\s*[.)]\s*|^\((?:[ivxl]+|[a-z]|\d+)\)\s*", re.I)
+_ENUMERATOR = re.compile(r"^(?:[ivxl]+|[a-z]|\d+)\s*[.)]\s*|^\((?:[ivxl]+|[a-z]|\d+)\)\s*|^[ivxl]+\s+(?=[a-z])", re.I)  # also 'VII Profit before tax'
 _FORMULA = re.compile(r"\((?:[ivxl]+|[a-z]|\d+)(?:\s*[-–+=/]\s*(?:[ivxl]+|[a-z]|\d+))*\)\s*$|\(?\b(?:refer(?: to)? )?notes?(?: no\.?)?\s*$", re.I)
 _BAND = re.compile(r"price (?:band|range)\W.{0,60}?(?:₹|rs\.?|`)?\s*<(\d+)>\s*(?:/-)?\s*(?:per equity share\s*)?(?:to|-|–)\s*(?:₹|rs\.?|`)?\s*<(\d+)>", re.I)
 
 _PRE_ISSUE = re.compile(r"equity shares outstanding (?:prior to|before)(?: and after)? the (?:offer|issue)\b[^<]{0,90}<(\d+)> equity shares", re.I)
-_OFS = re.compile(r"offer for (?:sale|<\d+>)(?: <\d+>)* up to <(\d+)> equity shares", re.I)
+# The capital structure table is as of the date of the document. Other pages can leave out a later allotment
+_CAPITAL = re.compile(r"issued,? subscribed and (?:fully )?paid[- ]up (?:equity )?(?:share )?capital (?:prior to|before) the (?:offer|issue)\W{0,3}<(\d+)> (?:fully paid[- ]up )?equity shares", re.I)
+_OFS = re.compile(r"offer for (?:sale|<\d+>)(?: by the (?:promoter|investor|selling|shareholders?|group|and|other|/| )+)?(?: <\d+>)*(?: of)? up to <(\d+)> equity shares", re.I)
 _NO_PROCEEDS = re.compile(r"our company (?:will|shall) not receive any (?:portion of the )?proceeds (?:from|of) the (?:offer|issue)(?! for sale)\b", re.I)
 # The statement itself comes before notes, ratios and reconciliations that repeat or adjust its figures
 _STATEMENTS = {**dict.fromkeys(("FIN.REV_OPS", "FIN.OTHER_INCOME", "FIN.PBT", "FIN.PBEI", "FIN.FIN_COST", "FIN.DA", "FIN.PAT", "FIN.EPS_DILUTED",
@@ -68,6 +75,7 @@ _CASH_FLOW = re.compile(r"statement of cash flows?|cash flows? statement|cash fl
 def _label(text: str) -> str:
     text = _ENUMERATOR.sub("", text.strip().lower().replace("amortization", "amortisation"))
     text = re.sub(r"\[[a-z]\]\s*$", "", text)  # 'Profit after tax [A]'
+    text = re.sub(r"\s*\(\([a-z]\)\s*=.*$|\s\d{1,2}[a-z]$", "", text)  # 'Total borrowings ((C) = (A) + (B))', 'Borrowings 12A'
     text = _FORMULA.sub("", text.strip())  # 'Total income (I + II)', 'Finance costs (Refer Note'
     return " ".join(re.sub(r"[^a-z ]+", " ", text.replace("&", " and ")).split())
 
@@ -248,7 +256,7 @@ def _in_page(words, number, labels, periods) -> list[Found]:
                       for c, i in zip(("PRICE.LOWER", "PRICE.UPPER"), ends)]
     if "ISSUE.OFS_SHARES" in labels.values():
         found += [Found(code=code, period="-", page=number, word=int(m[1]), quote=None)
-                  for code, shape in (("CAP.PRE_ISSUE_SHARES", _PRE_ISSUE), ("ISSUE.OFS_SHARES", _OFS)) if (m := shape.search(text))]
+                  for code, shape in (("CAP.PRE_ISSUE_SHARES", _PRE_ISSUE), ("CAP.PRE_ISSUE_SHARES", _CAPITAL), ("ISSUE.OFS_SHARES", _OFS)) if (m := shape.search(text))]
     return found
 
 
@@ -284,7 +292,7 @@ def find(s, a, doc, seen=None) -> tuple[list[Found], list[str]]:
     seen = [] if seen is None else seen
     internal = doc.kind == "Exposure summary"
     labels, periods, hits = _labels(internal), years(a.latest_fy), []
-    readable, no_proceeds = False, None
+    readable, no_proceeds, aside = False, None, set()
     for n in range(1, doc.page_count + 1):
         words = ledger.page_words(s, doc, n)
         readable = readable or bool(words)
@@ -294,13 +302,16 @@ def find(s, a, doc, seen=None) -> tuple[list[Found], list[str]]:
         if not no_proceeds and _NO_PROCEEDS.search(text):
             no_proceeds = n
         found, title = _in_page(words, n, labels, periods), " ".join(text.split()[:60])
+        capital = bool(_CAPITAL.search(" ".join(f"<{i}>" if re.search(r"\d", w.text) else w.text for i, w in enumerate(words))))
         for item in found:
-            main = item.code in _STATEMENTS and bool(_STATEMENTS[item.code].search(title))
+            main = item.code in _STATEMENTS and bool(_STATEMENTS[item.code].search(title)) or item.code == "CAP.PRE_ISSUE_SHARES" and capital
+            if item.code in _STATEMENTS and FIELDS[item.code].yearly and not main:
+                aside.add((item.code, item.period, n))
             hits.append(((main, ("restated" in text) + ("consolidated" in text), len(found), -n), words, item))
     if not readable:
         raise LedgerError("This document has no readable text. Read the scanned pages first.")
     best, value, notes = {}, {}, []
-    basis, compare, parts, halves = {}, [], {}, {}
+    basis, compare, parts, halves, scales = {}, [], {}, {}, {}
     for _, words, item in sorted(hits, key=lambda h: h[0], reverse=True):
         got, slot, f = pages.pick(words, list(words[item.word][:4])), (item.code, item.period), FIELDS[item.code]
         scale = got["scale"] if f.unit == "INR" else "UNITS"
@@ -314,6 +325,7 @@ def find(s, a, doc, seen=None) -> tuple[list[Found], list[str]]:
             if number is not None and _STATEMENTS["FIN.BORROWINGS"].search(" ".join(w.text for w in words[:60]).lower()):
                 parts.setdefault(item.page, {}).setdefault(item.period, []).append(got["raw"])
                 halves.setdefault((item.page, item.period), []).append(number)
+                scales[item.page] = scale
             continue
         if item.quote:
             compare.append((slot, number, got["raw"], item.page))
@@ -334,15 +346,24 @@ def find(s, a, doc, seen=None) -> tuple[list[Found], list[str]]:
             notes.insert(0, f"{FIELDS[slot[0]].label} {slot[1]}: the cash flow statement on page {page} ends the year at {raw}, "
                             f"page {best[slot].page} was used. Read the note that explains the difference")
     notes = list(dict.fromkeys(notes))[:40]
-    missing = [p for p in periods if not internal and ("FIN.BORROWINGS", p) not in best]
-    for page, shown in sorted(parts.items()):
-        if told := [p for p in missing if len(shown.get(p, [])) == 2]:
-            notes.insert(0, f"No total is printed for Total borrowings. Page {page} shows the two parts: "
-                            + "; ".join(f"{p} {' and '.join(shown[p])}" for p in told))
-            missing = [p for p in missing if p not in told]
+    for (page, period), two in sorted(halves.items()):  # the first balance sheet with both parts
+        slot, shown = ("FIN.BORROWINGS", period), parts[page][period]
+        if internal or len(two) != 2 or isinstance(best.get(slot), Worked):
+            continue
+        total = sum(two)
+        if (printed := value.get(slot)) is not None and abs(printed - total) <= abs(total) * Decimal("0.00001"):
+            continue  # a page prints this total, but for rounding
+        if slot in best:
+            notes.append(f"Total borrowings {period}: page {best[slot].page} shows another total than the two parts on page {page}, which were used")
+        raw = f"{sum(parse_number(x) for x in shown):,}"
+        best[slot], value[slot] = Worked(code=slot[0], period=period, page=page, word=None, quote=None, raw=raw, scale=scales[page],
+                                         row_label=f"{CALCULATED}{shown[0]} + {shown[1]}, non-current and current borrowings"), total
     seen += [Seen("FIN.BORROWINGS", period, page, comparable("", sum(two), ""), "SUM", 
                   f"the two parts on page {page} add up to it" if len(two) == 2 else f"it is the only part that page {page} shows")
-             for (page, period), two in halves.items() if len(two) == 2 or len(two) == 1 and any(n == page and len(x) == 2 for (n, _), x in halves.items())]
+             for (page, period), two in halves.items() if not (isinstance(f := best.get(("FIN.BORROWINGS", period)), Worked) and f.page == page)  # its own source
+             and (len(two) == 2 or len(two) == 1 and any(n == page and len(x) == 2 for (n, _), x in halves.items()))]
+    seen += [Seen(*slot, f.page, comparable(slot[0], value[slot], ""), "ASIDE") for slot, f in best.items()
+             if value.get(slot) is not None and (*slot, f.page) in aside]
     page_words = [(n, ledger.page_words(s, doc, n)) for n in range(1, doc.page_count + 1)]
     printed, told = wording.read(doc.kind, page_words, seen)
     best = {(f.code, f.period): f for f in printed} | best  # a labelled table row beats a sentence
