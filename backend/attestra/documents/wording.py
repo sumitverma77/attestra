@@ -9,7 +9,7 @@ from ..core.numbers import NumberError, comparable, display, parse_number
 from .suggest import CALCULATED, Absent, Found, Seen, Worked
 
 _DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
-_DAY = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, )?"
+_DAY = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day ?, )?"
 _FIRM = r"(?:[A-Z][^\s,;:]*|\([A-Z][^)\s]*\)|&|and|of)"  # one word of a company name
 _FORMER = r"\((?:formerly|previously|erstwhile)[^)]*\)"
 _FIRMS = rf"((?:(?:{_FIRM},?|{_FORMER}(?=,| and )) )*?(?:Limited|LLP)(?:(?: {_FORMER})?(?:,| and|, and) (?:{_FIRM} )+?(?:Limited|LLP))*)"
@@ -148,7 +148,7 @@ _NO_FRESH = {
     "there is no fresh issue": re.compile(r"(?i)(?:there is|does not (?:include|have|comprise)) (?:no|any|a) fresh issue"),
 }
 _FRESH = re.compile(r"Fresh Issue (?:\([^)]{1,30}\) )?(?:of|by|comprising|aggregating|component|portion)\b|(?i:proceeds (?:of|from) the fresh issue)")
-_FRESH_SIZE = re.compile(r"(?i:fresh issue)(?:(?!(?i:offer for sale)|\[●\] (?i:million|crore|lakh)).){0,160}?(?i:aggregating (?:up ?to )?)(?:₹|Rs\.?|INR) ?([\d,]+(?:\.\d+)?) (?i:(million|crore|lakh))s?\b")
+_FRESH_SIZE = re.compile(r"(?i:fresh issue)(?:(?!(?i:offer for sale|reservation|pre-ipo|private placement)|\[●\] (?i:million|crore|lakh)).){0,160}?(?i:aggregating (?:up ?to )?)(?:₹|Rs\.?|INR) ?([\d,]+(?:\.\d+)?) (?i:(million|crore|lakh))s?\b")
 
 
 def _fresh_issue(joined, notes) -> list[Found]:

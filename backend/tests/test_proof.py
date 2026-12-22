@@ -6,7 +6,7 @@ from test_pages import make, upload
 from test_passages import ONE, sheet, texts
 from test_wording import prose
 
-from attestra.documents import passages as reader
+from attestra.documents import pages, passages as reader
 from attestra.store import ledger
 from attestra.workflow import cases, proof
 
@@ -153,3 +153,59 @@ def test_objects_of_a_fresh_issue_come_from_its_table(client, numbers):
         page += [(70, 160 + 20 * n, what), (400, 160 + 20 * n, amount)] + ([(50, 160 + 20 * n, number)] if number else [])
     f = fact(view(run(client, make(page)), 200)["appraisal"], "ISSUE.OBJECTS")
     assert f["raw"] == "; ".join(what for what, _ in rows) and f["status"] == "VERIFIED"
+
+
+HEAD3 = [(50, 50, "Restated Consolidated Statement of Profit and Loss"), (50, 70, "(Rs. in million)"), (290, 100, "Fiscal 2026"), (380, 100, "Fiscal 2025"),
+         (470, 100, "Fiscal 2024")]
+
+
+def row(y, label, *values):
+    return [(50, y, label), *((x, y, v) for x, v in zip((300, 390, 480), values))]
+
+
+def test_other_wordings_of_the_statement_lines(client):
+    """Numbered without a dot, and impairment printed in the same line as depreciation."""
+    page = HEAD3 + row(130, "II Other income", "11.00", "12.00", "13.00") + row(150, "Depreciation, impairment & amortization expense", "21.00", "22.00", "23.00") \
+        + row(170, "VII Profit before tax", "31.00", "32.00", "33.00") + row(190, "Restated profit after tax for the year", "41.00", "42.00", "43.00")
+    a = view(run(client, make(page)), 200)["appraisal"]
+    got = {c: [fact(a, c, y)["raw"] for y in ("FY2026", "FY2025", "FY2024")] for c in ("FIN.OTHER_INCOME", "FIN.DA", "FIN.PBT", "FIN.PAT")}
+    assert got == {"FIN.OTHER_INCOME": ["11.00", "12.00", "13.00"], "FIN.DA": ["21.00", "22.00", "23.00"],
+                   "FIN.PBT": ["31.00", "32.00", "33.00"], "FIN.PAT": ["41.00", "42.00", "43.00"]}
+
+
+def test_a_half_year_headed_by_a_date_in_figures_is_not_the_year(client):
+    page = [(50, 50, "Our results"), (50, 70, "(Rs. in million)"), (300, 100, "30.09.2026"), (50, 130, "Other income"), (300, 130, "18.24")]
+    assert fact(view(run(client, make(page)), 200)["appraisal"], "FIN.OTHER_INCOME", "FY2026") is None
+    assert pages.header_warning("31.03.2026", "FY2026") is None and pages.header_warning("30/09/2026", "FY2026")
+
+
+def test_a_figure_printed_once_outside_the_statement_waits_for_a_person(client):
+    page = [(50, 50, "Discussion of our results"), (50, 70, "(Rs. in million)"), (300, 100, "Fiscal 2026"), (50, 130, "Other income"), (300, 130, "18.24")]
+    f = fact(view(run(client, make(page)), 200)["appraisal"], "FIN.OTHER_INCOME", "FY2026")
+    assert f["status"] == "PROPOSED" and "not in the financial statement" in f["proof"]["doubts"][0]
+
+
+def test_shares_before_the_offer_come_from_the_capital_structure(client):
+    """Another page leaves out a later allotment, so the two differ and a person decides."""
+    old, new = prose("Equity Shares outstanding prior to the Offer 1,000,000 Equity Shares"), \
+        prose("CAPITAL STRUCTURE ISSUED, SUBSCRIBED AND PAID-UP SHARE CAPITAL BEFORE THE OFFER 1,250,000 Equity Shares of face value of Rs. 1 each")
+    f = fact(view(run(client, book(old, new)), 200)["appraisal"], "CAP.PRE_ISSUE_SHARES")
+    assert (f["raw"], f["page"], f["status"]) == ("1,250,000", 2, "PROPOSED") and "different value" in f["proof"]["doubts"][0]
+
+
+def test_a_date_with_footnote_marks_is_read(client):
+    a = view(run(client, make(prose("BID/ ISSUE CLOSES ON Wednesday , February 25, 2026(1)(2) *Subject to allotment"))), 200)["appraisal"]
+    assert fact(a, "ISSUE.CLOSE_DATE")["raw"].startswith("February 25, 2026")
+
+
+def test_only_the_size_of_the_fresh_issue_counts(client):
+    """Shares kept for employees, or placed before the offer, have an amount of their own."""
+    a = view(run(client, make(prose("FRESH ISSUE OF UP TO 100 EQUITY SHARES AGGREGATING UP TO Rs. 4,250.00 MILLION. "
+                                    "The Fresh Issue includes a reservation for employees aggregating up to Rs. 40.00 million. "
+                                    "Before the Fresh Issue we may make a private placement aggregating up to Rs. 990.00 million."))), 200)["appraisal"]
+    assert fact(a, "ISSUE.FRESH_AMOUNT")["raw"] == "4,250.00"
+
+
+def test_shares_offered_by_a_named_seller(client):
+    a = view(run(client, make(prose("Offer for Sale by the Promoter Selling Shareholder of up to 86,000 Equity Shares"))), 200)["appraisal"]
+    assert fact(a, "ISSUE.OFS_SHARES")["raw"] == "86,000"

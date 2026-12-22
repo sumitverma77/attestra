@@ -3,8 +3,8 @@
 A value read by the app is approved without a person when all of these hold:
   1. it is matched to its place on a page with real text, not a scan, under the right year;
   2. another document, another page, or figures that add up confirm it, or it is printed only once. A value printed
-     once is marked so, and the checker is told how many there are. One that AI pointed to, or that the app worked out,
-     must be confirmed;
+     once is marked so, and the checker is told how many there are. One from outside the financial statements, one that
+     AI pointed to, or one that the app worked out, must be confirmed;
   3. nothing contradicts it: no other page or document shows a different value;
   4. no person has changed or rejected this field. A person's decision is never overruled.
 Everything else waits for a person, with the reason. The bank's own data and judgements always do.
@@ -36,7 +36,7 @@ class Place(Base):
     period: Mapped[str] = mapped_column(String(10))
     page: Mapped[int] = mapped_column(Integer)
     value: Mapped[str] = mapped_column(Text)
-    how: Mapped[str] = mapped_column(String(10))  # PRINTED, SUM, NAMES
+    how: Mapped[str] = mapped_column(String(10))  # PRINTED, SUM, NAMES, ASIDE
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String(40))
 
@@ -132,6 +132,8 @@ def assess(s, a, facts, evidence, found, documents, scanned) -> dict[tuple[str, 
             proof.doubts.append("The app worked it out and nothing confirms it")
         if not proof.confirmed and v.actor.startswith("AI ("):
             proof.doubts.append("AI pointed to it and nothing else confirms it")
+        if not proof.confirmed and any(p.how == "ASIDE" and p.page == v.page and p.document_id == e.document_id for p in same):
+            proof.doubts.append("It is printed only once, and not in the financial statement itself")
         proof.once = not proof.confirmed and not proof.doubts
         out[slot] = proof
     return out

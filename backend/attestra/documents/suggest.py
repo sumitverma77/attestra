@@ -1,4 +1,5 @@
 """Turn pointers into facts. A finder says where a value is; the value itself is always read from the page."""
+import re
 from typing import NamedTuple
 
 from pydantic import BaseModel
@@ -39,7 +40,7 @@ class Seen(NamedTuple):
     period: str
     page: int
     value: str  # in the form of `comparable`
-    how: str = "PRINTED"  # or SUM, when figures on the page add up to it
+    how: str = "PRINTED"  # or SUM, when figures on the page add up to it, or ASIDE, when the page is not the statement itself
     text: str = ""
 
 
@@ -49,7 +50,7 @@ class Absent(Found):
 
 
 def _find_quote(words, quote):
-    bare = lambda text: text.lower().rstrip("*#^").rstrip(".,;:")  # without footnote marks and closing punctuation
+    bare = lambda text: re.sub(r"(?<=\w)(?:\(\d\))+$", "", text.lower().rstrip("*#^")).rstrip(".,;:")  # without footnote marks and closing punctuation
     wanted, have = [bare(t) for t in quote.split()], [bare(w.text) for w in words]
     for i in range(len(have) - len(wanted) + 1):
         if wanted and have[i:i + len(wanted)] == wanted:
