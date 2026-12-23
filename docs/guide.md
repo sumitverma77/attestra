@@ -5,6 +5,8 @@ Attestra helps a bank's treasury team prepare an IPO investment proposal. It rea
 - the **Investment Committee note** (Word), in the bank's layout
 - the **IPO working** (Excel), with live formulas
 
+To run an IPO yourself, follow the [demo steps](demo-steps.md).
+
 People verify the figures, write the judgement, and approve. Attestra never makes the investment decision.
 
 All screenshots use **Sample Optics Limited**, a fictional company with made-up numbers, and example policy rules that are not any bank's real rules.

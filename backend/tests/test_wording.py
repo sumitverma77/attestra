@@ -308,3 +308,102 @@ def test_a_value_already_there_is_not_replaced(client):
     r = view(client.post(f"/api/appraisals/{a}/documents/{doc}/find"), 200)
     assert fact(r["appraisal"], "ISSUE.FRESH_AMOUNT")["raw"] == "2,000.00"
     assert any("left as it is" in n for n in r["summary"]["skipped"])
+
+
+def current(r, code):
+    return fact(r["appraisal"], code)
+
+
+@pytest.mark.parametrize("rule, segment", [("Regulation 6(1)", "MAINBOARD"), ("Regulation 6(2)", "MAINBOARD"), ("Regulation 229(2)", "SME")])
+def test_segment_comes_from_the_rule_the_offer_uses(client, rule, segment):
+    got, r = text_of(client, prose(f"The Offer is being made in terms of {rule} of the SEBI ICDR Regulations through the book building process."))
+    assert got["ISSUE.SEGMENT"] == segment and current(r, "ISSUE.SEGMENT")["status"] == "VERIFIED"
+
+
+def test_segment_is_left_open_when_both_rules_are_named(client):
+    page = "Made under Regulation 6(1) of the SEBI ICDR Regulations. Made under Regulation 229(1) of the SEBI ICDR Regulations."
+    assert "ISSUE.SEGMENT" not in text_of(client, prose(page))[0]
+
+
+def test_default_statement_is_suggested_and_waits_for_a_person(client):
+    got, r = text_of(client, prose("None of our Company, our Promoters or Directors is a Wilful Defaulter or a Fraudulent Borrower."))
+    f = current(r, "COND.NO_DEFAULT")
+    assert got["COND.NO_DEFAULT"] == "YES" and f["status"] == "PROPOSED" and f["page"] == 1
+    assert "COND.NO_DEFAULT" not in text_of(client, prose("One of our Directors was a Wilful Defaulter in the past."))[0]
+
+
+def test_cases_against_the_company_are_pointed_out_not_answered(client):
+    got, r = text_of(client, prose("Outstanding litigation Company Against our Company Nil 3 1 N.A. 2 45.10 By our Company Nil Nil Nil N.A. Nil Nil"))
+    assert "COND.NO_LEGAL" not in got
+    assert any("Nil 3 1 N.A. 2 45.10" in x for x in r["summary"]["skipped"])
+
+
+def directors(y, *rows, head=True):
+    top = [(110, y, "Name"), (250, y, "Designation"), (400, y, "DIN")] if head else []
+    return top + [x for n, (name, post, din) in enumerate(rows) for x in ((50, y + 20 + 20 * n, name), (220, y + 20 + 20 * n, post), (390, y + 20 + 20 * n, din))]
+
+
+def test_directors_with_centred_headings_and_a_second_page(client):
+    first = [(50, 40, "Details of our Board as on the date of this document"),
+             *directors(60, ("Asha Rao", "Managing Director", "01234567"), ("Vikram Sen", "Whole-time Director", "07654321"))]
+    second = directors(40, ("Nila Das", "Independent Director", "01112223"))
+    assert text_of(client, first, second)[0]["ISSUER.BOARD"] == "Asha Rao, Vikram Sen, Nila Das"
+    assert text_of(client, first, directors(40, ("Nila Das", "Independent Director", "01112223"), head=False))[0]["ISSUER.BOARD"].endswith("Nila Das")
+
+
+def test_directors_are_left_out_when_a_row_names_no_post(client):
+    page = directors(60, ("Asha Rao", "Managing Director", "01234567"), ("Vikram Sen", "Mumbai", "07654321"))
+    assert "ISSUER.BOARD" not in text_of(client, page)[0]
+
+
+def test_objects_with_an_amount_beside_wrapped_text(client):
+    page = [(50, 40, "Utilisation of Net Proceeds"), (50, 60, "Particulars"), (400, 60, "Amount (Rs. in million)"),
+            (50, 90, "1."), (70, 90, "Repayment of borrowings availed by our"), (70, 104, "Company from banks"), (420, 97, "650.00"),
+            (50, 124, "2."), (70, 124, "Funding a new plant"), (420, 124, "350.00"),
+            (50, 144, "3."), (70, 144, "General corporate purposes(1)"), (430, 144, "[*]"), (50, 164, "Total"), (430, 164, "[*]")]
+    page = [(x, y, s.replace("[*]", "120.00")) for x, y, s in page]
+    assert text_of(client, page)[0]["ISSUE.OBJECTS"] == \
+        "Repayment of borrowings availed by our Company from banks; Funding a new plant; General corporate purposes"
+
+
+def test_objects_of_an_offer_for_sale(client):
+    page = "The objects of the Offer are to (i) achieve the benefits of listing; and (ii) carry out the Offer for Sale by the sellers. Further text."
+    assert text_of(client, prose(page))[0]["ISSUE.OBJECTS"] == \
+        "(i) achieve the benefits of listing; and (ii) carry out the Offer for Sale by the sellers"
+
+
+def test_promoter_shares_must_add_up(client):
+    page = ("Promoters 1. Asha Rao 4,000,000 40.00 Total (A) 4,000,000 40.00 Promoter Group 1. Nila Rao 500,000 5.00 Total (B) 500,000 5.00 "
+            "Total (A+B) {} 45.00")
+    assert text_of(client, prose(page.format("4,500,000")))[0]["CAP.PROMOTER_PRE_SHARES"] == "4,500,000"
+    assert "CAP.PROMOTER_PRE_SHARES" not in text_of(client, prose(page.format("4,600,000")))[0]
+
+
+def test_no_contingent_liabilities(client):
+    _, r = text_of(client, prose("As at March 31, 2026 our Company did not have any contingent liabilities requiring disclosure."))
+    assert current(r, "FIN.CONTINGENT")["status"] == "NOT_APPLICABLE"
+
+
+def test_a_rating_in_the_prospectus_waits_for_a_person(client):
+    got, r = text_of(client, prose("Long-term rating of our bank facilities: CRISIL BBB+/Stable as of June 1, 2026."))
+    assert got["RATING.GRADE"] == "BBB+" and current(r, "RATING.GRADE")["status"] == "PROPOSED"
+
+
+DESK = ("BOOK RUNNING LEAD MANAGERS NAME CONTACT PERSON TELEPHONE AND E-MAIL First Capital Limited Asha Rao Telephone: +91 22 6630 3030 "
+        "E-mail: a@first.example {} Vikram Sen Telephone: +91 22 4325 2183 E-mail: b@second.example REGISTRAR TO THE OFFER")
+
+
+def test_lead_managers_from_the_contact_table(client):
+    assert text_of(client, prose(DESK.format("Second Markets Limited")))[0]["ISSUE.LEAD_MANAGERS"] == "First Capital Limited, Second Markets Limited"
+
+
+def test_a_list_of_lead_managers_that_is_cut_short_is_not_used(client):
+    short = "Book Running Lead Managers The book running lead managers to the Offer, being First Capital Limited and Second Bank. Broker Centres"
+    got, r = text_of(client, prose(DESK.format("Second Bank")), prose(short))
+    assert "ISSUE.LEAD_MANAGERS" not in got and any("lead manager" in x for x in r["summary"]["skipped"])
+
+
+def test_lead_managers_named_differently_wait_for_a_person(client):
+    other = "The book running lead managers to the Offer, being Third Securities Limited. Broker Centres"
+    _, r = text_of(client, prose(DESK.format("Second Markets Limited")), prose(other))
+    assert current(r, "ISSUE.LEAD_MANAGERS")["status"] == "PROPOSED"

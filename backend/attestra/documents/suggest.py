@@ -20,6 +20,7 @@ class Found(BaseModel):
     quote: str | None
 
 
+STATED = {"COND.NO_DEFAULT"}  # a condition the company makes a statement about. Our code may quote it; a person always answers
 CALCULATED = "Calculated: "  # starts the row label of a value that is a sum, so no single printed figure can match it
 
 
@@ -71,7 +72,7 @@ def _around(words):
 def _read(s, doc, item: Found, allowed, internal) -> dict:
     """Turn a pointer into a value by reading the page. Raises with the reason when it does not hold up."""
     f = FIELDS.get(item.code)
-    if not f or (f.section in INTERNAL and not internal) or item.code in OWN or (item.code, item.period) not in allowed:
+    if not f or (f.section in INTERNAL and not internal and not (item.code in STATED and isinstance(item, Worked))) or item.code in OWN or (item.code, item.period) not in allowed:
         raise LedgerError("not a requested field")
     if isinstance(item, Worked):
         data = {"code": item.code, "period": item.period, "raw": item.raw, "scale": item.scale, "page": item.page,
