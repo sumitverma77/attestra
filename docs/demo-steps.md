@@ -85,7 +85,6 @@ In **Review**, under **Files**, download these one at a time:
 - **Exception and audit report (Excel)**
 
 Before approval they are marked as draft. After approval the stored copies no longer change.
-When Word asks to update fields, choose Yes.
 
 ## If something goes wrong
 
